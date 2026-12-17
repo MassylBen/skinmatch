@@ -22,6 +22,7 @@ Chaque fichier appartient à UN SEUL agent. Ne jamais toucher un fichier hors de
 | tests/                    | Agent QA               |
 | .github/                  | Agent DevOps           |
 | supabase/                 | Agent Backend          |
+| scripts/catalogue/        | Agent Catalogue        |
 
 ## Workflow obligatoire avant toute modification
 1. Lire le fichier cible EN ENTIER

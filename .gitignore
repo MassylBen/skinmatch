@@ -46,3 +46,15 @@ supabase/.temp/
 
 # Claude Code local (contient les clés API — ne jamais committer)
 .claude/settings.json
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Robot catalogue : artefacts de travail, jamais versionnés
+.cache_pages/
+*_REMPLI.xlsx
+arbitrages.jsonl
+candidats.jsonl
+collecte.jsonl
+demandes_marques/

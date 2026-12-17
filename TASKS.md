@@ -156,3 +156,15 @@
       <link rel="preload" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&family=Outfit:wght@300;400;500;600&display=swap" as="style" onload="this.onload=null;this.rel='stylesheet'">
       <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;600;700&family=Outfit:wght@300;400;500;600&display=swap"></noscript>
       ```
+
+## Sprint 8 — Catalogue amont (24 109 fiches)
+
+[CATALOGUE]  [DONE]  [scripts/catalogue/]    Moteur INCI : normalisation, appariement, quasi-homonymes, lexique (5 300 clés issues des 12 475 compositions validées)
+[CATALOGUE]  [DONE]  [verification.py]       Règles d'arbitrage R0–R4 + garde-fou d'ordre ; 129 des 333 arbitrages tranchés, 204 laissés vides (consigne n°1)
+[CATALOGUE]  [DONE]  [codes_barres.py]       Clé de contrôle EAN, préfixes GS1, codes magasin 2xx, préfixes fabricant par marque
+[CATALOGUE]  [DONE]  [collecte.py]           Collecteur sites de marque : robots.txt, délai, cache, extraction INCI, rapprochement par marque + dénomination
+[CATALOGUE]  [DONE]  [demandes.py]           Dossiers de demande aux marques (classeur réintégrable + courriel), par poids de marque
+[CATALOGUE]  [DONE]  [bot.py]                Orchestrateur : arbitrer, completer, collecter, demander, verifier, tester
+[CATALOGUE]  [DONE]  [tests/test_moteur.py]  61 tests de non-régression bâtis sur les pièges réels du lot de décembre 2026
+[CATALOGUE]  [TODO]  [collecte.py]           Éprouver le collecteur sur de vrais sites de marque (non testable sans accès réseau à ces domaines)
+[CATALOGUE]  [TODO]  [demandes.py]           Envoyer les 50 premiers dossiers de demande (~35 % du reste à obtenir)
