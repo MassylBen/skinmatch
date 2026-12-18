@@ -165,6 +165,11 @@
 [CATALOGUE]  [DONE]  [collecte.py]           Collecteur sites de marque : robots.txt, délai, cache, extraction INCI, rapprochement par marque + dénomination
 [CATALOGUE]  [DONE]  [demandes.py]           Dossiers de demande aux marques (classeur réintégrable + courriel), par poids de marque
 [CATALOGUE]  [DONE]  [bot.py]                Orchestrateur : arbitrer, completer, collecter, demander, verifier, tester
-[CATALOGUE]  [DONE]  [tests/test_moteur.py]  61 tests de non-régression bâtis sur les pièges réels du lot de décembre 2026
-[CATALOGUE]  [TODO]  [collecte.py]           Éprouver le collecteur sur de vrais sites de marque (non testable sans accès réseau à ces domaines)
-[CATALOGUE]  [TODO]  [demandes.py]           Envoyer les 50 premiers dossiers de demande (~35 % du reste à obtenir)
+[CATALOGUE]  [DONE]  [tests/test_moteur.py]  98 tests de non-régression bâtis sur les pièges réels du lot de décembre 2026 et des sites de marque
+[CATALOGUE]  [DONE]  [collecte.py]           Collecteur éprouvé sur nuxe.com, caudalie.com, clarins.fr, uriage.com : 49 attributions sur 551 fiches (34 sans réserve, 15 à vérifier), chacune relue à la main
+[CATALOGUE]  [DONE]  [bot.py]                Commande explorer : sitemap → pages produit → liste INCI → fiche, classeur de relecture avec colonne « Points à vérifier »
+[CATALOGUE]  [DONE]  [collecte.py]           Pièges réels corrigés : liste coupée en fin de ligne, points comme séparateurs, codes de formule, jour/nuit, type de peau, teinte
+[CATALOGUE]  [DONE]  [inci.py]               « 1,2-HEXANEDIOL » n'est plus compté pour deux ingrédients ; les 129 arbitrages restent identiques
+[CATALOGUE]  [TODO]  [collecte.py]           Sites rendus en JavaScript (uriage.com) : nécessiteraient un navigateur sans interface
+[CATALOGUE]  [TODO]  [bot.py]                completer : reporter aussi les codes-barres (perdus dans le classeur v2)
+[CATALOGUE]  [TODO]  [demandes.py]           Envoyer les 50 premiers dossiers de demande (~35 % du reste à obtenir) : levier principal, le robot n'en couvrira que 300 à 900

@@ -78,9 +78,28 @@ les sites de marque ne publient pas d'EAN. Seules 417 compositions de tout le
 catalogue ont été trouvées par le nom. Ces sites n'ont donc jamais été lus là
 où l'information est publique, officielle et complète.
 
-Sur les 28 marques dont le site **a** été exploité, le taux de réussite est de
-**32 %** (1 547 / 4 763). Extrapolation prudente : **2 000 à 2 700 compositions
-récupérables par le robot**, les ~7 500 autres par demande aux marques.
+Sur les 28 marques dont le site **a** été exploité, le taux historique est de
+32 % (1 547 / 4 763). **Ce chiffre ne se transpose PAS au reste** : mesuré sur
+de vrais sites le 18 décembre 2026 (commande `explorer`, relecture manuelle de
+chaque attribution) :
+
+| Marque | Fiches sans composition | Attribuées | Sans réserve | À vérifier | Pourquoi si peu |
+|--------|------------------------:|-----------:|-------------:|-----------:|-----------------|
+| NUXE | 169 | 7 | 7 | 0 | 152 fiches = gammes arrêtées (Bio Beauté, Aroma Perfection, autobronzants) : aucune page actuelle ne s'en approche |
+| Caudalie | 116 | 22 | 16 | 6 | idem ; 3 listes du site ont des coquilles, 3 fiches visent peut-être l'ancien masque |
+| Clarins | 168 | 20 | 11 | 9 | idem ; 8 pages annoncent une relance (« à la Niacinamide », « [Advanced] ») |
+| Uriage | 98 | 0 | 0 | 0 | site en JavaScript : la composition n'est pas dans le HTML reçu |
+| **Total** | **551** | **49 (9 %)** | **34 (6 %)** | **15** | |
+
+La raison de fond : un site de marque ne montre que la gamme **actuelle**, dont
+les compositions sont déjà presque toutes au catalogue. Les fiches qui manquent
+sont surtout d'anciennes références. Les sites lus par le passé l'avaient été
+quand ces produits étaient encore en vente.
+
+Estimation corrigée : **300 à 900 compositions** au mieux par le robot sur les
+10 052, en supposant le site lisible (ni JavaScript, ni refus d'accès), ce qui
+n'est pas le cas de toutes les marques. **La demande aux marques reste le levier
+principal** : plus de 9 000 compositions.
 
 ## Ce qui est DÉJÀ épuisé — ne pas recommencer
 
@@ -146,6 +165,22 @@ ORDRE_MINIMUM          = 0.85
 | **Code-barres magasin** — préfixe GS1 2xx | 7 codes internes de magasin proposés comme codes fabricant | `est_code_magasin` |
 | **Plusieurs codes dans une cellule** | 52 cellules, jusqu'à 52 chiffres d'affilée | `codes_barres.codes` découpe |
 | **« Peut contenir » retiré au nettoyage** | PHA-3532662060018 perdait `CI 77891`…`CI 77510` | `pour_ecriture` conserve « may contain / peut contenir » |
+| **Nom de gamme pris pour un nom de produit** — « Rêve de Miel » couvre baume lèvres, crème mains, gel douche | simulation NUXE : une page « Baume lèvres » attribuée à 16 fiches | type de produit ET zone identiques des deux côtés (`TYPES`, `ZONES`) |
+| **Le mot manquant est celui qui distingue** — premier passage réel nuxe.com : 7 attributions fausses sur 18 | « Baume **Prodig**ieux » → baume Rêve de Miel ; « Lait corps **pêche/caramel** » → lait apaisant ; « **Bio** Beauté » → Crème fraîche | TOUS les mots du libellé doivent se retrouver dans le titre de la page (`COUVERTURE_FICHE_MIN = 1.0`) |
+| **Marketing avant la liste, sous le même intitulé** | nuxe.com : « Principaux actifs d'origine naturelle dont : 7 huiles… INGREDIENTS : COCO-CAPRYLATE… » | un intitulé à l'intérieur du bloc : on ne garde que ce qui le suit |
+| **Pied de page accolé à la composition** — la conversion HTML → texte supprime les lignes vides | nuxe.com : compositions finissant par « Ajouter au panier… J'accepte la politique de protection des données » | une liste tient en un paragraphe (`_premier_paragraphe`) ; plus de 12 mots dans un « ingrédient » = une phrase, refus |
+| **Ancienne formule** — le site ne montre que l'actuelle | « CR CORPS ULTRA-RECONF **NF** » et la même sans NF | la fiche sans « NF » est écartée quand une autre porte la mention |
+| **Coffret** — plusieurs produits, aucune page unique | « REVE MIEL GEL SURG**+**CR CORPS 2X400 » | `+`, coffret, kit, routine, set : refus |
+| **Référence interne de formule** dans la liste | nuxe.com « [N6403/A] », caudalie.com « (290/022) », clarins.fr « [V3237B1] » | retirée du texte, conservée à part (`reference_formule`) : elle date la formule |
+| **Liste coupée au milieu d'un nom** | caudalie.com : « …COPOLYMER, CETYL » / « ALCOHOL, SILICA… » : liste tronquée à 9 ingrédients sur 41 | deux lignes en capitales sans point final : on recolle (`_en_capitales`) |
+| **Points comme séparateurs** | clarins.fr : « AQUA/WATER/EAU. GLYCERIN. BETAINE. » lu comme un seul ingrédient : 10 pages recevables sur 390, 125 après correction | `_separateur_point`, seulement si les points dominent et qu'il n'y a presque pas de virgules |
+| **Virgule d'un préfixe chimique** | « 1,2-HEXANEDIOL » compté pour deux ingrédients | `SEPARATEUR` épargne « 1,2- », « 1,2,6- », mais pas « 441,000 ppm » ni « CI 77,891 » (sinon 3 des 129 arbitrages changent) |
+| **Jour / nuit abrégés en une lettre** | clarins.fr : « NUTR-LUM **JR** » → crème de **nuit** ; « MULTI-ACTIVE **N** » → crème de **jour** | J, JR, N lus côté fiche seulement ; « nuit » doit figurer des deux côtés ou d'aucun |
+| **Type de peau abrégé** | « EXTRA-FIRMING NUIT CR **PS** » → page « …-toutes-peaux » ; « MULTI-INTENSIVE NUIT » → page « Peaux Très Sèches » | PS, PN, PMG, TP, PTS lus côté fiche ; l'adresse de la page sert à contredire, jamais seule à refuser |
+| **Teinte de maquillage** | 4 teintes de « BB SKIN DETOX » (00, 01L, 02M, 03D) → une seule liste | produit de teint + code de teinte : la page doit nommer la teinte |
+| **Relance de gamme** : la page montre la nouvelle formule | « Multi-Active **à la Niacinamide** », « Bright Plus **[Advanced]** », « Masque-crème **à la Centella** » | pas de refus automatique ; colonne « Points à vérifier » du classeur de relecture |
+| **Coquilles sur le site de la marque lui-même** | caudalie.com : « AQUAMATER/EAU », « GLYCERYI STEARATE », « POLYGLYCERIL-4 » | signalées dans « Points à vérifier » : corriger d'après l'emballage, ne jamais recopier |
+| **Site rendu en JavaScript** | uriage.com : 21 Ko de HTML, aucun ingrédient, 0 page sur 114 | hors de portée d'un robot sans navigateur : marque en demande |
 
 ## Outils
 
@@ -158,7 +193,7 @@ ORDRE_MINIMUM          = 0.85
 | `collecte.py` | récupération des pages (robots.txt, délai, cache), extraction de la liste INCI, rapprochement page ↔ fiche |
 | `demandes.py` | dossiers de demande aux marques (classeur + courriel) |
 | `bot.py` | orchestrateur en ligne de commande |
-| `tests/test_moteur.py` | 61 tests de non-régression, bâtis sur les pièges ci-dessus |
+| `tests/test_moteur.py` | 98 tests de non-régression, bâtis sur les pièges ci-dessus |
 
 ## Workflow obligatoire
 
@@ -173,8 +208,11 @@ ORDRE_MINIMUM          = 0.85
 
 ## Procédure de collecte
 
-1. `bot.py collecter --pages pages.json` → des **candidats**, dans
-   `candidats.jsonl`. Un candidat n'est pas une composition validée.
+1. `bot.py explorer --marque M --site URL` (toute une marque, depuis son
+   sitemap) ou `bot.py collecter --pages pages.json` (adresses connues) → des
+   **candidats**. Un candidat n'est pas une composition validée : relire
+   `<marque>_a_relire.xlsx` ligne à ligne (libellé contre titre de la page,
+   début et fin de la liste, colonne « Points à vérifier »).
 2. Un candidat devient une composition si, et seulement si : il vient du site
    de la marque (source officielle), ou deux sources indépendantes concordent
    (`R3`).

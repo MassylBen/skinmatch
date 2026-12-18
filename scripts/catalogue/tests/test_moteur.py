@@ -596,5 +596,372 @@ class TestPolitesse(unittest.TestCase):
         self.assertTrue(any(l['genre'] == 'hote_ferme' for l in collecteur.journal.lignes))
 
 
+class TestExploration(unittest.TestCase):
+    """Découverte des pages d'une marque et attribution aux fiches."""
+
+    ROBOTS = 'User-agent: *\nAllow: /\nSitemap: https://marque.fr/sitemap_index.xml'
+    INDEX = ('<?xml version="1.0"?><sitemapindex>'
+             '<sitemap><loc>https://marque.fr/sitemap_blog.xml</loc></sitemap>'
+             '<sitemap><loc>https://marque.fr/sitemap_products.xml</loc></sitemap>'
+             '</sitemapindex>')
+    PRODUITS = ('<?xml version="1.0"?><urlset>'
+                '<url><loc>https://marque.fr/fr/creme-fraiche-riche</loc></url>'
+                '<url><loc>https://marque.fr/fr/creme-fraiche-fluide-matifiante</loc></url>'
+                '<url><loc>https://marque.fr/fr/huile-prodigieuse</loc></url>'
+                '<url><loc>https://marque.fr/en/prodigious-oil</loc></url>'
+                '</urlset>')
+
+    def _site(self, url):
+        if url.endswith('/robots.txt'):
+            return 200, self.ROBOTS
+        if url.endswith('sitemap_index.xml'):
+            return 200, self.INDEX
+        if url.endswith('sitemap_products.xml'):
+            return 200, self.PRODUITS
+        if url.endswith('sitemap_blog.xml'):
+            raise AssertionError('le sitemap du blog ne doit pas être lu')
+        return 404, ''
+
+    def test_sitemap_produits_prefere(self):
+        collecteur = collecte.Collecteur(ouvre=self._site, delai=0)
+        urls = []
+        for sitemap in collecteur.sitemaps('https://marque.fr'):
+            urls.extend(collecteur.urls_du_sitemap(sitemap))
+        self.assertEqual(len(urls), 4)
+
+    def test_pages_francaises(self):
+        urls = collecte.pages_francaises(['https://marque.fr/fr/a', 'https://marque.fr/en/a',
+                                          'https://fr.marque.com/b'])
+        self.assertEqual(urls, ['https://marque.fr/fr/a', 'https://fr.marque.com/b'])
+
+    def test_preselection(self):
+        fiches = [{'id': '1', 'libelle': 'MARQUE HLE PRODIGIEUSE 100ML'}]
+        retenues = collecte.preselectionne(
+            ['https://marque.fr/fr/huile-prodigieuse', 'https://marque.fr/fr/magasins-paris',
+             'https://marque.fr/fr/blog/routine-du-soir'], fiches, 'Marque')
+        self.assertEqual(retenues, ['https://marque.fr/fr/huile-prodigieuse'])
+
+    def test_titre(self):
+        self.assertEqual(collecte.titre_de_page(
+            '<title>X | Marque</title><h1 class="t">Crème<br> riche</h1>'), 'Crème riche')
+
+    def test_attribution_ambigue_refusee(self):
+        """« CREME FRAICHE 30ML » : riche, fluide ou légère ? On ne choisit pas."""
+        pages = [{'url': 'u1', 'titre': 'Crème fraîche de beauté fluide matifiante',
+                  'composition': 'Aqua, Squalane, Glycerin, Silica'},
+                 {'url': 'u2', 'titre': 'Crème fraîche de beauté riche',
+                  'composition': 'Aqua, Glycerin, Butyrospermum Parkii Butter, Squalane'},
+                 {'url': 'u3', 'titre': 'Crème fraîche de beauté légère',
+                  'composition': 'Aqua, Glycerin, Dicaprylyl Ether, Squalane'}]
+        fiches = [{'id': 'precise', 'libelle': 'NUXE CR FRAICHE FLUIDE MATIFIANT 50ML'},
+                  {'id': 'vague', 'libelle': 'NUXE CREME FRAICHE 30ML'}]
+        resultat = collecte.attribue(pages, fiches, 'Nuxe')
+        self.assertEqual(resultat['precise'][0]['url'], 'u1')
+        self.assertIsNone(resultat['vague'][0])
+        self.assertEqual(resultat['vague'][1], 'ambigu')
+
+    def test_texture_differente_refusee(self):
+        bon, motif = collecte.correspond('Crème fraîche de beauté riche',
+                                         'NUXE CR FRAICHE FLUIDE 50ML', 'Nuxe')
+        self.assertFalse(bon)
+        self.assertTrue('texture' in motif or 'fluide' in motif, motif)
+
+    def test_formats_partagent_la_page(self):
+        """30 ml et 50 ml : même formule, même page (consigne n°3)."""
+        pages = [{'url': 'u1', 'titre': 'Huile Prodigieuse'}]
+        fiches = [{'id': 'a', 'libelle': 'NUXE HLE PRODIGIEUSE 50ML'},
+                  {'id': 'b', 'libelle': 'NUXE HUILE PRODIGIEUSE 100ML'}]
+        resultat = collecte.attribue(pages, fiches, 'Nuxe')
+        self.assertEqual(resultat['a'][0]['url'], 'u1')
+        self.assertEqual(resultat['b'][0]['url'], 'u1')
+
+
+class TestGamme(unittest.TestCase):
+    """Piège réel (simulation NUXE) : un nom de gamme couvre des dizaines de formules.
+
+    La page « Baume Lèvres Rêve de Miel » s'attribuait à 16 fiches : crème mains,
+    crème pieds, gel douche, crème visage… Sur un site de marque, qui vaut source
+    officielle, chacune de ces attributions aurait écrit une fausse composition.
+    """
+
+    PAGE = 'Baume Lèvres Ultra-Nourrissant Rêve de Miel'
+
+    def verdict(self, libelle):
+        return collecte.correspond(self.PAGE, libelle, 'Nuxe')[0]
+
+    def test_meme_produit_accepte(self):
+        self.assertTrue(self.verdict('NUXE REVE MIEL BAUME LEVRES POT 15G X 12'))
+
+    def test_autre_type_refuse(self):
+        self.assertFalse(self.verdict('NUXE REVE MIEL CR MAIN TB75ML1'))
+        self.assertFalse(self.verdict('NUXE REVE MIEL GEL DMQ FL200ML'))
+
+    def test_autre_zone_refusee(self):
+        self.assertFalse(self.verdict('NUXE REVE DE MIEL BAUME VISAGE TBE 30ML'))
+
+    def test_autre_gamme_refusee(self):
+        self.assertFalse(self.verdict('NUXE BAUM PRODIG LEV FL7ML'))
+        self.assertFalse(self.verdict('NUXE BAUME LEV BEURRE ABRICOT TB 15ML'))
+
+    def test_masque_de_la_gamme_refuse(self):
+        self.assertFalse(collecte.correspond('Crème fraîche de beauté riche',
+                                             'NUXE CR FRAI BEAUT MASQ TB50ML', 'Nuxe')[0])
+        self.assertFalse(collecte.correspond('Crème fraîche de beauté riche',
+                                             'NUXE SERUM CR FRAIC BEAUTE FL 30ML', 'Nuxe')[0])
+
+
+class TestPageReelle(unittest.TestCase):
+    """Piège réel (nuxe.com) : du marketing avant la liste, sous le même intitulé."""
+
+    PAGE = ("<h2>Ingrédients</h2><p>Principaux actifs d'origine naturelle dont : "
+            "7 huiles végétales précieuses: l'huile de Tsubaki hautement nourrissante "
+            "et anti-âge, d'Amande douce adoucissante, de Camélia hydratante. "
+            "Parfum mythique aux Notes de Fleur d'Oranger, Magnolia et Vanille. "
+            "INGREDIENTS : COCO-CAPRYLATE/CAPRATE, MACADAMIA INTEGRIFOLIA SEED OIL, "
+            "DICAPRYLYL ETHER, CAPRYLIC/CAPRIC TRIGLYCERIDE, TOCOPHEROL, "
+            "PARFUM/FRAGRANCE, LIMONENE, LINALOOL.</p>")
+
+    def test_marketing_retire(self):
+        recevables = [c for c in collecte.candidats_de_page(self.PAGE, 'https://x.fr/p')
+                      if c['recevable']]
+        self.assertTrue(recevables)
+        for candidat in recevables:
+            self.assertTrue(candidat['composition'].startswith('COCO-CAPRYLATE'),
+                            candidat['composition'][:80])
+
+    def test_prose_refusee(self):
+        texte = ("Aqua, Glycerin, une formule riche en huiles précieuses qui nourrit "
+                 "intensément la peau dès la première application, Parfum, Tocopherol, "
+                 "Citric Acid")
+        recevable, refus, _ = collecte.evalue(texte)
+        self.assertFalse(recevable)
+        self.assertTrue(any('descriptif' in r for r in refus), refus)
+
+
+class TestFinDeListe(unittest.TestCase):
+    """Piège réel (nuxe.com) : le pied de page du site accolé à la composition."""
+
+    def test_pied_de_page_coupe(self):
+        page = ('<h2>Ingrédients</h2><p>AQUA, GLYCERIN, SQUALANE, CETEARYL ALCOHOL, '
+                'TOCOPHEROL, PARFUM, CITRIC ACID.</p><ul><li>Anti rides &amp; anti âge global</li>'
+                '<li>Newsletter Soyez les premiers informés</li>'
+                '<li>J\'accepte la politique de protection des données</li></ul>')
+        bloc = collecte.blocs_candidats(page)[0]
+        self.assertTrue(bloc.endswith('CITRIC ACID.'), bloc)
+
+    def test_liste_sur_plusieurs_lignes(self):
+        page = ('<h2>Ingredients</h2><p>Aqua,<br>Glycerin,<br>Squalane,<br>'
+                'Cetearyl Alcohol,<br>Tocopherol,<br>Parfum.</p><p>Livraison offerte</p>')
+        bloc = collecte.blocs_candidats(page)[0]
+        self.assertIn('Parfum', bloc)
+        self.assertNotIn('Livraison', bloc)
+
+    def test_peut_contenir_garde(self):
+        page = ('<h2>Ingredients</h2><p>Aqua, Glycerin, Mica, Parfum, Tocopherol.</p>'
+                '<p>[+/- MAY CONTAIN: CI 77891, CI 77491]</p><p>Avis clients</p>')
+        bloc = collecte.blocs_candidats(page)[0]
+        self.assertIn('CI 77491', bloc)
+        self.assertNotIn('Avis', bloc)
+
+    def test_nom_coupe_en_fin_de_ligne(self):
+        # Piège réel (caudalie.com) : « CETYL » / « ALCOHOL » sur deux lignes ;
+        # la liste était tronquée à neuf ingrédients.
+        page = ('<h2>Ingrédients</h2><p>Liste complète d\'ingrédients : AQUA/WATER/EAU, '
+                'GLYCERIN, COCO-CAPRYLATE/CAPRATE,<br>SORBITAN STEARATE, CETYL<br>'
+                'ALCOHOL, SILICA, SQUALANE, TOCOPHEROL, CARBOMER, SODIUM PHYTATE, PAPAIN,'
+                '<br>PARFUM (FRAGRANCE).(290/022)<br>Envie d\'en savoir plus sur un '
+                'ingrédient ? Notre glossaire vous dit tout.</p>')
+        bloc = collecte.blocs_candidats(page)[0]
+        self.assertIn('CETYL ALCOHOL, SILICA', bloc)
+        self.assertIn('PARFUM (FRAGRANCE)', bloc)
+        self.assertNotIn('glossaire', bloc)
+
+    def test_ligne_en_capitales_apres_un_point_non_accolee(self):
+        page = ('<h2>Ingredients</h2><p>AQUA, GLYCERIN, SQUALANE, CETEARYL ALCOHOL, '
+                'TOCOPHEROL, PARFUM.<br>LIVRAISON OFFERTE DES 49 EUROS</p>')
+        bloc = collecte.blocs_candidats(page)[0]
+        self.assertNotIn('LIVRAISON', bloc)
+
+
+class TestAttributionsReelles(unittest.TestCase):
+    """Les 7 attributions FAUSSES du premier passage réel sur nuxe.com.
+
+    Chacune aurait écrit la composition d'un autre produit, depuis une source
+    officielle — donc sans second avis. Aucune ne doit plus passer.
+    """
+
+    FAUSSES = [
+        ('Baume Lèvres au miel', 'NUXE BAUM PRODIG LEV FL7ML'),
+        ('Fluide Matifiant Hydratant 48h, Crème fraîche de beauté',
+         'NUXE BIO BEAU CR HYD PS TB30ML'),
+        ('Lait Corps Hydratant Apaisant 24H', 'NUXE LAIT CORPS HYD PECH/CARAM TB200ML'),
+        ('Crème Liftante Regard', 'NUXE MERVEILLANCE LIFT GLOW CR LIFTAN50'),
+        ('Shampooing Douche Après-Soleil', 'NUXE SUN APRES-SOLEIL 100ML'),
+        ('Huile Délicate Démaquillante', 'NUXE HUILE MICEL DEMAQ 150ML'),
+        ('Crème Concentrée de Nuit', 'NUXE CR PRODIGIEUSE NUIT POT 50ML'),
+    ]
+    JUSTES = [
+        ('Crème corps nourrissante ultra-réconfortante 48h', 'NUXE CR CORP ULT RECONF 150ML'),
+        ('Lait Démaquillant Onctueux', 'NUXE DUO LAIT DEMAQUILLANT 2X200ML'),
+        ('Lotion tonique fraîcheur', 'NUXE DUO LOTION TONIQUE 2X200ML'),
+    ]
+
+    def test_fausses_refusees(self):
+        for page, fiche in self.FAUSSES:
+            with self.subTest(fiche=fiche):
+                self.assertFalse(collecte.correspond(page, fiche, 'Nuxe')[0])
+
+    def test_justes_acceptees(self):
+        for page, fiche in self.JUSTES:
+            with self.subTest(fiche=fiche):
+                self.assertTrue(collecte.correspond(page, fiche, 'Nuxe')[0])
+
+    def test_coffret_refuse(self):
+        self.assertFalse(collecte.correspond('Rêve de Miel Gel Lavant Surgras',
+                                             'NUXE REVE MIEL GEL SURG+CR CORPS 2X400',
+                                             'Nuxe')[0])
+
+    def test_ancienne_formule_refusee(self):
+        page = {'url': 'u', 'titre': 'Crème corps nourrissante ultra-réconfortante 48h'}
+        fiches = [{'id': 'ancienne', 'libelle': 'NUXE CR CORP ULT RECONF 150ML'},
+                  {'id': 'nouvelle', 'libelle': 'NUXE CR CORPS ULTRA-RECONF NF 200ML'}]
+        resultat = collecte.attribue([page], fiches, 'Nuxe')
+        self.assertEqual(resultat['nouvelle'][1], 'attribuee')
+        self.assertIsNone(resultat['ancienne'][0])
+
+    def test_reference_de_formule_mise_a_part(self):
+        page = ('<h2>Ingredients</h2><p>AQUA/WATER, GLYCERIN, SQUALANE, CETEARYL '
+                'ALCOHOL, TOCOPHEROL, LIMONENE [N6403/A].</p>')
+        candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
+        self.assertNotIn('N6403', candidat['composition'])
+        self.assertEqual(candidat['reference_formule'], 'N6403/A')
+
+    def test_points_comme_separateurs(self):
+        # Piège réel (clarins.fr) : la liste n'avait qu'un « ingrédient ».
+        page = ('<h2>Ingrédients</h2><p>AQUA/WATER/EAU. GLYCERIN. BETAINE. CAPRYLIC/CAPRIC '
+                'TRIGLYCERIDE. BUTYROSPERMUM PARKII (SHEA) BUTTER. CETEARYL ALCOHOL. '
+                'SQUALANE. 1,2-HEXANEDIOL. TOCOPHEROL. MARIS SAL/SEA SALT/SEL MARIN. '
+                '[V4189A]</p>')
+        candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
+        self.assertTrue(candidat['recevable'], candidat['refus'])
+        self.assertEqual(candidat['mesures']['nb'], 10)
+        self.assertIn('1,2-HEXANEDIOL', candidat['composition'])
+        self.assertEqual(candidat['reference_formule'], 'V4189A')
+
+    def test_point_final_seul_inchange(self):
+        bloc = 'AQUA, GLYCERIN, SQUALANE, CETEARYL ALCOHOL, TOCOPHEROL. Parfum doux.'
+        self.assertEqual(collecte._separateur_point(bloc), bloc)
+
+    def test_reference_de_formule_entre_parentheses(self):
+        page = ('<h2>Ingredients</h2><p>AQUA/WATER/EAU, GLYCERIN, SQUALANE, CETEARYL '
+                'ALCOHOL, TOCOPHEROL, PARFUM (FRAGRANCE).(317/017)</p>')
+        candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
+        self.assertNotIn('317', candidat['composition'])
+        self.assertTrue(candidat['composition'].rstrip('.').endswith('PARFUM (FRAGRANCE)'),
+                        candidat['composition'])
+        self.assertEqual(candidat['reference_formule'], '317/017')
+
+
+class TestMarqueursAbreges(unittest.TestCase):
+    """Relecture réelle (clarins.fr) : marqueurs d'une ou deux lettres ignorés."""
+
+    CAS = [
+        # (titre de page, adresse, libellé catalogue, attendu)
+        ('Crème de Nuit Anti-Âge Revitalisante - Nutri Lumière',
+         'https://www.clarins.fr/creme-anti-age-nutri-lumiere-nuit/C080033179.html',
+         'CLARINS NUTR-LUM JR CR REVI LUM 50ML', False),
+        ('Crème Premières Rides à la Niacinamide - Multi-Active',
+         'https://www.clarins.fr/creme-hydratante-a-la-niacinamide---multi-active/CS00952495.html',
+         'CLARINS MULTI-ACTIVE N CR 1ER RIDE PN50ML', False),
+        ('Crème Premières Rides à la Niacinamide - Multi-Active',
+         'https://www.clarins.fr/creme-hydratante-a-la-niacinamide---multi-active/CS00952495.html',
+         'CLARINS MULTI-ACT J CR 1ER RIDES 50ML', True),
+        ('Crème de Nuit à la Niacinamide - Premières Rides - Multi Active',
+         'https://www.clarins.fr/creme-de-nuit-a-la-niacinamide---multi-active/CS00952611.html',
+         'CLARINS MULTI-ACT NUIT CR 1ER RIDES 50ML', True),
+        ('Crème de Nuit Anti-Âge [COLLAGEN]³ Technology - Extra-Firming',
+         'https://www.clarins.fr/extra-firming-creme-de-nuit---toutes-peaux/CS01432014.html',
+         'CLARINS EXTRA-FIRMING NUIT CR PS 50ML', False),
+        ('Crème Nuit Peaux Très Sèches - Multi-Intensive',
+         'https://www.clarins.fr/multi-intensive-nuit-peaux-tres-seches-creme-anti-age-50-ans/CS00595124.html',
+         'CLARINS MULTI-INTENSIVE NUIT CR 50ML', False),
+        ('BB Skin Detox Fluid SPF25',
+         'https://www.clarins.fr/bb-skin-detox-fluid-spf-25/C050301034.html',
+         'CLARINS BB SKIN DET FLUID SPF25 01L 45ML', False),
+        ('BB Skin Detox Fluid SPF25',
+         'https://www.clarins.fr/bb-skin-detox-fluid-spf-25/C050301034.html',
+         'CLARINS BB SKIN DETOX FLU SPF25 00 F 45ML', False),
+        ('Huile Orchidée Bleue - Peaux déshydratées',
+         'https://www.clarins.fr/huile-orchidee-bleue---peaux-deshydratees/C010401002.html',
+         'CLARINS HLE ORCHID BL PEAU DESHYDRAT 30', True),
+        ('Baume Corps Super Hydratant au Beurre de Karité',
+         'https://www.clarins.fr/baume-corps-hydratant-beurre-de-karite---peaux-seches/CS00243251.html',
+         'CLARINS BAUME CORPS SUPER HYDRATANT 200', True),
+    ]
+
+    def test_cas_reels(self):
+        for titre, url, libelle, attendu in self.CAS:
+            with self.subTest(libelle=libelle):
+                bon, motif, _ = collecte.evalue_correspondance(titre, libelle, 'CLARINS', url)
+                self.assertEqual(bon, attendu, motif)
+
+    def test_abreviations_seulement_cote_fiche(self):
+        self.assertFalse(collecte._de_nuit("N°1 de J'adore", cote_fiche=False))
+        self.assertEqual(collecte.types_de_peau('Crème PS'), set())
+        self.assertEqual(collecte.types_de_peau('CR PS', cote_fiche=True), {'seche'})
+
+    def test_tres_seche_distincte_de_seche(self):
+        self.assertEqual(collecte.types_de_peau('Peaux très sèches'), {'tres_seche'})
+
+    def test_teinte_hors_maquillage_ignoree(self):
+        self.assertIsNone(collecte.teinte_de_maquillage('CLARINS BRIGHT PLUS SERUM 30'))
+        self.assertEqual(collecte.teinte_de_maquillage('BB SKIN SPF25 02M 45ML'), '02m')
+
+    def test_relance_signalee(self):
+        page = {'titre': 'Crème Premières Rides à la Niacinamide - Multi-Active',
+                'url': 'https://www.clarins.fr/creme-hydratante-a-la-niacinamide---multi-active/X.html',
+                'mesures': {'coquilles': 0}}
+        points = collecte.points_a_verifier(page, 'CLARINS MULTI-ACT J CR 1ER RIDES 50ML')
+        self.assertTrue(any('niacinamide' in p for p in points), points)
+
+    def test_actif_du_libelle_non_signale(self):
+        page = {'titre': "Masque Peeling à l'Acide Glycolique", 'url': 'https://x.fr/p',
+                'mesures': {'coquilles': 0}}
+        self.assertEqual(collecte.points_a_verifier(page, 'CAUDALIE MASQ PEEL GLY TB75ML1'), [])
+
+    def test_coquilles_du_site_signalees(self):
+        page = {'titre': 'Crème Exfoliante', 'url': 'https://x.fr/p', 'mesures': {'coquilles': 2}}
+        self.assertTrue(collecte.points_a_verifier(page, 'CR EXFOL')[0].startswith('2 coquille'))
+
+    def test_codes_de_formule_clarins(self):
+        for code in ('V3237B1', '01M2827-00', '01S4492'):
+            with self.subTest(code=code):
+                page = ('<h2>Ingredients</h2><p>AQUA/WATER/EAU, GLYCERIN, SQUALANE, '
+                        f'CETEARYL ALCOHOL, TOCOPHEROL, CI 42090/BLUE 1 [{code}].</p>')
+                candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
+                self.assertNotIn(code, candidat['composition'])
+                self.assertEqual(candidat['reference_formule'], code)
+
+
+class TestFormatsMultiples(unittest.TestCase):
+
+    def test_egalite_sans_consequence(self):
+        """Deux pages ex aequo, même composition : c'est un seul produit."""
+        compo = 'Aqua, Glycerin, Poloxamer 184, Rosa Damascena Flower Water, Parfum'
+        pages = [{'url': 'u30', 'titre': 'Eau micellaire démaquillante 30ml', 'composition': compo},
+                 {'url': 'u400', 'titre': 'Eau micellaire démaquillante 400ml', 'composition': compo}]
+        fiches = [{'id': 'f', 'libelle': 'NUXE EAU DEMAQ MICELLAIRE FL200ML'}]
+        page, verdict, _ = collecte.attribue(pages, fiches, 'Nuxe')['f']
+        self.assertEqual(verdict, 'attribuee')
+
+    def test_egalite_compositions_differentes(self):
+        pages = [{'url': 'a', 'titre': 'Eau micellaire démaquillante', 'composition': 'Aqua, Glycerin, Parfum'},
+                 {'url': 'b', 'titre': 'Eau micellaire démaquillante', 'composition': 'Aqua, Niacinamide, Panthenol'}]
+        fiches = [{'id': 'f', 'libelle': 'NUXE EAU DEMAQ MICELLAIRE FL200ML'}]
+        page, verdict, _ = collecte.attribue(pages, fiches, 'Nuxe')['f']
+        self.assertIsNone(page)
+        self.assertEqual(verdict, 'ambigu')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

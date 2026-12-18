@@ -73,7 +73,9 @@ PAS_UNE_LISTE = re.compile(
     r"non\s+communiqu[ée]|non\s+renseign[ée]|voir\s+l.emballage|\betc\.\s*\)|"
     r"composition\s+non\s+contractuelle", re.I)
 
-SEPARATEUR = re.compile(r'[,;•·\u2022]+')
+# Les virgules d'un préfixe de position chimique appartiennent au nom :
+# « 1,2-HEXANEDIOL », « 1,2,6-HEXANETRIOL ». Pas « 441,000 ppm » ni « CI 77,891 ».
+SEPARATEUR = re.compile(r'(?:[;•·\u2022]|,(?!(?<=\d,)\d(?:,\d)*-))+')
 
 # Renvois de bas d'étiquette collés à l'ingrédient : « Glycerin* », « Aqua (4) »
 RENVOI = re.compile(

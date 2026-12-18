@@ -5,6 +5,7 @@ Agent Catalogue — robot de complétion du catalogue SkinMatch
     python3 scripts/catalogue/bot.py arbitrer  compositions_a_trancher.xlsx
     python3 scripts/catalogue/bot.py completer demandes_fournisseurs.xlsx
     python3 scripts/catalogue/bot.py collecter --pages pages.json
+    python3 scripts/catalogue/bot.py explorer  --marque NUXE --site https://www.nuxe.com --demandes ...
     python3 scripts/catalogue/bot.py demander  demandes_fournisseurs.xlsx
     python3 scripts/catalogue/bot.py verifier  source.xlsx rempli.xlsx
     python3 scripts/catalogue/bot.py tester
@@ -199,6 +200,110 @@ def commande_collecter(args):
     return 0
 
 
+# ── explorer ─────────────────────────────────────────────────────────────────
+
+COLONNES_REVUE = [
+    ('ID produit', 22), ('Libellé catalogue', 44), ('Verdict', 12),
+    ('Motif', 50), ('Titre de la page', 44), ('Page', 50),
+    ('Source officielle', 10), ('Ingrédients', 8), ('Coquilles', 8),
+    ('Vocabulaire reconnu', 10), ('Points à vérifier', 60),
+    ('Référence de formule', 14), ('Composition proposée', 90),
+]
+
+
+def commande_explorer(args):
+    """Toute une marque : sitemap → pages produit → liste INCI → fiche."""
+    import collecte
+    import openpyxl
+
+    cat = charge_catalogue(args.catalogue)
+    _, lignes = catalogue.lis_feuille(args.demandes, 'Compositions manquantes')
+    cle = args.marque.strip().lower()
+    fiches = [{'id': l.get('ID produit'), 'libelle': str(l.get('Libellé') or '')}
+              for l in lignes
+              if str(l.get('Marque') or '').strip().lower() == cle
+              and not str(l.get('Composition INCI (à remplir)') or '').strip()]
+    if not fiches:
+        print(f'aucune fiche sans composition pour la marque « {args.marque} »',
+              file=sys.stderr)
+        return 2
+    print(f'{args.marque} : {len(fiches)} fiches sans composition')
+
+    os.makedirs(args.dossier, exist_ok=True)
+    base = demandes.nom_de_fichier(args.marque)
+    journal = collecte.Journal(os.path.join(args.dossier, f'{base}_journal.jsonl'))
+    collecteur = collecte.Collecteur(cache=args.cache, journal=journal, delai=args.delai)
+
+    urls = []
+    for sitemap in collecte.pages_francaises(collecteur.sitemaps(args.site)):
+        urls.extend(collecteur.urls_du_sitemap(sitemap))
+    urls = collecte.pages_francaises(urls)
+    retenues = collecte.preselectionne(urls, fiches, args.marque, args.max_pages)
+    print(f'sitemap : {len(urls)} pages ; ressemblant à une fiche : {len(retenues)}')
+    if not urls:
+        print('sitemap vide ou inaccessible : voir le journal', file=sys.stderr)
+
+    lues = []
+    for numero, url in enumerate(retenues, start=1):
+        page = collecteur.page(url)
+        if page is None:
+            continue
+        candidats = collecte.candidats_de_page(page, url, cat.lexique)
+        recevables = [c for c in candidats if c['recevable']]
+        if recevables:
+            lues.append(dict(recevables[0], titre=collecte.titre_de_page(page)))
+        if numero % 25 == 0:
+            print(f'   {numero}/{len(retenues)} pages lues, '
+                  f'{len(lues)} avec une liste INCI recevable', flush=True)
+
+    attributions = collecte.attribue(lues, fiches, args.marque)
+
+    chemin_candidats = os.path.join(args.dossier, f'{base}_candidats.jsonl')
+    chemin_revue = os.path.join(args.dossier, f'{base}_a_relire.xlsx')
+    classeur = openpyxl.Workbook()
+    onglet = classeur.active
+    onglet.title = 'À relire'
+    onglet.append([titre for titre, _ in COLONNES_REVUE])
+    for numero, (_, largeur) in enumerate(COLONNES_REVUE, start=1):
+        onglet.column_dimensions[openpyxl.utils.get_column_letter(numero)].width = largeur
+    onglet.freeze_panes = 'C2'
+
+    bilan = {}
+    with open(chemin_candidats, 'w', encoding='utf-8') as sortie:
+        for fiche in fiches:
+            page, verdict, motif = attributions[fiche['id']]
+            bilan[verdict] = bilan.get(verdict, 0) + 1
+            officielle = bool(page) and collecte.est_site_de_marque(page['domaine'],
+                                                                     args.marque)
+            mesures = page['mesures'] if page else {}
+            onglet.append([
+                fiche['id'], fiche['libelle'], verdict, motif,
+                page['titre'] if page else None, page['url'] if page else None,
+                ('oui' if officielle else 'non') if page else None,
+                mesures.get('nb'), mesures.get('coquilles'),
+                round(mesures['reconnus'], 2) if page else None,
+                ' ; '.join(collecte.points_a_verifier(page, fiche['libelle'])) or None
+                if page else None,
+                page.get('reference_formule') if page else None,
+                page['composition'] if page else None,
+            ])
+            if page:
+                sortie.write(json.dumps(dict(page, id=fiche['id'],
+                                             libelle=fiche['libelle'],
+                                             marque=args.marque,
+                                             officielle=officielle,
+                                             rapprochement=motif),
+                                        ensure_ascii=False) + '\n')
+    classeur.save(chemin_revue)
+
+    print(f'pages avec une liste INCI recevable : {len(lues)}')
+    print(f'fiches : {bilan}')
+    print('rien n\'est écrit au catalogue : relire le classeur, puis reporter')
+    print(f'→ {chemin_revue}')
+    print(f'→ {chemin_candidats}')
+    return 0
+
+
 # ── demander ─────────────────────────────────────────────────────────────────
 
 def commande_demander(args):
@@ -304,6 +409,20 @@ def construis_analyseur():
     collecter.add_argument('--delai', type=float, default=2.0,
                            help='secondes entre deux requêtes sur un même hôte')
     collecter.set_defaults(fonction=commande_collecter)
+
+    explorer = commandes.add_parser(
+        'explorer', help='parcourir le site d\'une marque et proposer des compositions')
+    explorer.add_argument('--marque', required=True,
+                          help='nom exact de la marque dans le classeur de demandes')
+    explorer.add_argument('--site', required=True, help='adresse du site de la marque')
+    explorer.add_argument('--demandes', required=True,
+                          help='classeur demandes_fournisseurs (le plus à jour)')
+    explorer.add_argument('--dossier', default='collecte')
+    explorer.add_argument('--cache', default='.cache_pages')
+    explorer.add_argument('--max-pages', type=int, default=400)
+    explorer.add_argument('--delai', type=float, default=2.0,
+                          help='secondes entre deux requêtes sur un même hôte')
+    explorer.set_defaults(fonction=commande_explorer)
 
     demander = commandes.add_parser(
         'demander', help='préparer les dossiers de demande aux marques')

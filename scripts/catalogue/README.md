@@ -10,7 +10,7 @@ est dans **`agents/catalogue/CLAUDE.md`**. À lire avant toute modification.
 
 ```bash
 pip install -r scripts/catalogue/requirements.txt   # openpyxl, rien d'autre
-python3 scripts/catalogue/bot.py tester             # 61 tests
+python3 scripts/catalogue/bot.py tester             # 98 tests
 ```
 
 ## Commandes
@@ -26,6 +26,11 @@ $BOT arbitrer compositions_a_trancher.xlsx
 $BOT completer demandes_fournisseurs.xlsx --arbitrages arbitrages.jsonl
 
 # 3. Chercher les compositions sur les sites de marque
+#    a) toute une marque, à partir de son sitemap (1 requête / 2 s, robots.txt respecté)
+$BOT explorer --marque Nuxe --site https://www.nuxe.com \
+     --demandes demandes_fournisseurs.xlsx --dossier collecte --cache .cache_pages
+#    → collecte/nuxe_a_relire.xlsx (une ligne par fiche, à relire) + nuxe_candidats.jsonl
+#    b) des adresses déjà connues
 $BOT collecter --pages pages.json --sortie candidats.jsonl
 
 # 4. Préparer les demandes aux marques (classeur + courriel, par marque)
@@ -58,16 +63,33 @@ composition fausse arrive devant une utilisatrice allergique.
 | Poste | Volume |
 |-------|--------|
 | Arbitrages tranchés | 129 / 333 |
-| Compositions récupérables sur les sites de marque | 2 000 à 2 700 (estimation, taux mesuré de 32 %) |
-| À demander aux marques | ~7 500, sur 1 172 marques |
+| Compositions récupérables sur les sites de marque | 300 à 900 (mesuré : 34 sûres + 15 à vérifier sur 551 fiches de 4 marques) |
+| À demander aux marques | plus de 9 000, sur 1 172 marques |
 | Couverture des 50 premières marques | ~35 % du reste |
 
-## Limite connue
+## Essai réel (18 décembre 2026)
 
-`collecte.py` n'a pas pu être essayé contre de vrais sites de marque : la
-session qui l'a écrit n'avait pas accès au réseau pour ces domaines. Ce qui est
-testé hors ligne : l'extraction de la liste INCI dans une page, le refus du
-marketing, des traductions et des listes triées, le respect de `robots.txt`, le
-délai entre requêtes, le cache et la fermeture d'un hôte après un 403. Ce qui
-reste à éprouver : la variété réelle du HTML des sites de marque. Commencer par
-une marque, relire les candidats à la main, puis élargir.
+| Marque | Fiches sans composition | Attribuées | Sans réserve | À vérifier |
+|--------|------------------------:|-----------:|-------------:|-----------:|
+| NUXE | 169 | 7 | 7 | 0 |
+| Caudalie | 116 | 22 | 16 | 6 |
+| Clarins | 168 | 20 | 11 | 9 |
+| Uriage | 98 | 0 | 0 | 0 |
+
+Chaque attribution a été relue à la main ; les erreurs trouvées sont devenues
+des règles et des tests (tableau des pièges dans `agents/catalogue/CLAUDE.md`).
+Après correction, aucune attribution fausse connue.
+
+## Limites connues
+
+- Un site de marque ne montre que la gamme actuelle. La plupart des fiches
+  sans composition sont d'anciennes références : aucune page ne leur correspond.
+- Sites rendus en JavaScript (uriage.com) : la composition n'est pas dans le
+  HTML, le robot ne la voit pas.
+- Sitemap hébergé sur un autre domaine (L'Occitane : `sitemap.fr.loccitane.com`) :
+  ce domaine doit être autorisé aussi.
+- La composition relevée est la formule actuelle ; une fiche ancienne peut
+  désigner la précédente. La colonne « Points à vérifier » signale les relances
+  visibles dans le titre de la page, pas toutes.
+- `completer` ne reporte pas les codes-barres : c'est ce qui les avait fait
+  disparaître du classeur v2.
