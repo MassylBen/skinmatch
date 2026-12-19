@@ -23,6 +23,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -98,41 +99,127 @@ def commande_arbitrer(args):
 
 # ── completer ────────────────────────────────────────────────────────────────
 
+def _lis_jsonl(chemin):
+    with open(chemin, encoding='utf-8') as fichier:
+        return [json.loads(l) for l in fichier if l.strip()]
+
+
+def _valeurs_a_reprendre(chemin, colonnes):
+    """Cellules déjà remplies d'un classeur précédent, par feuille et par ID produit.
+
+    C'est ce qui manquait au classeur v2 : les 30 codes-barres vérifiés du v1
+    n'avaient pas été repris, parce que completer repartait du classeur de Momo.
+    """
+    valeurs = {}
+    for feuille, colonne in colonnes.items():
+        try:
+            en_tete, lignes = catalogue.lis_feuille(chemin, feuille)
+        except KeyError:
+            continue
+        par_id = {}
+        for ligne in lignes:
+            cle = ligne.get('ID produit')
+            remplies = {numero: ligne.get(en_tete[numero - 1]) for numero in colonne.values()
+                        if numero <= len(en_tete)}
+            remplies = {n: v for n, v in remplies.items() if v not in (None, '')}
+            if cle and remplies:
+                par_id[cle] = remplies
+        valeurs[feuille] = par_id
+    return valeurs
+
+
 def commande_completer(args):
-    """Reporte les arbitrages tranchés dans le classeur de demandes."""
-    if not args.arbitrages or not os.path.exists(args.arbitrages):
-        print('passez --arbitrages, le journal produit par la commande arbitrer',
+    """Reporte dans le classeur de demandes : arbitrages tranchés, compositions
+    relevées par le collecteur ET relues, et tout ce qu'un classeur précédent
+    contenait déjà."""
+    sources = [args.arbitrages, args.candidats, args.reprendre]
+    if not any(sources):
+        print('rien à reporter : passez --arbitrages, --candidats ou --reprendre',
               file=sys.stderr)
         return 2
-    with open(args.arbitrages, encoding='utf-8') as fichier:
-        decisions = [json.loads(l) for l in fichier if l.strip()]
-    retenues = {d['id']: d for d in decisions if d.get('choix') and d.get('composition')}
+    for chemin in sources:
+        if chemin and not os.path.exists(chemin):
+            print(f'fichier introuvable : {chemin}', file=sys.stderr)
+            return 2
+
+    compositions = {}
+    if args.arbitrages:
+        for d in _lis_jsonl(args.arbitrages):
+            if d.get('choix') and d.get('composition'):
+                compositions[d['id']] = (d['composition'], _source_lisible(d))
+    nb_arbitrages = len(compositions)
+    nb_collecte = 0
+    if args.candidats:
+        # Un candidat n'est reporté que si un humain l'a validé : la liste des
+        # ID relus et acceptés est obligatoire.
+        if not args.valides or not os.path.exists(args.valides):
+            print('--candidats exige --valides : la liste des ID produit relus et '
+                  'acceptés, un par ligne', file=sys.stderr)
+            return 2
+        with open(args.valides, encoding='utf-8') as fichier:
+            valides = {l.split('#')[0].strip() for l in fichier} - {''}
+        for c in _lis_jsonl(args.candidats):
+            fiable = c.get('officielle') or c.get('source') == 'emballage'
+            if c.get('id') in valides and fiable and c.get('composition'):
+                if c['id'] not in compositions:
+                    compositions[c['id']] = (c['composition'], _source_collecte(c))
+                    nb_collecte += 1
+        inconnus = valides - {c.get('id') for c in _lis_jsonl(args.candidats)}
+        if inconnus:
+            print(f'ID validés absents des candidats : {sorted(inconnus)[:5]}', file=sys.stderr)
+            return 2
 
     colonnes = catalogue.COLONNES_A_REMPLIR['demandes_fournisseurs']
+    reprises = _valeurs_a_reprendre(args.reprendre, colonnes) if args.reprendre else {}
     ecritures, places = {}, 0
     for feuille, colonne in colonnes.items():
-        if 'composition' not in colonne:
-            continue
         _, lignes = catalogue.lis_feuille(args.classeur, feuille)
+        # lis_feuille saute les lignes vides : avec une ligne vide au milieu, le
+        # numéro de ligne calculé ici désignerait la fiche d'en dessous.
+        if catalogue.nombre_de_lignes(args.classeur, feuille) != len(lignes) + 1:
+            print(f'« {feuille} » contient des lignes vides : report refusé, '
+                  f'les numéros de ligne ne seraient pas sûrs', file=sys.stderr)
+            return 2
         cellules = {}
         for numero, ligne in enumerate(lignes, start=2):
-            decision = retenues.get(ligne.get('ID produit'))
-            if not decision:
-                continue
-            cellules[(numero, colonne['composition'])] = decision['composition']
-            if 'source' in colonne:
-                cellules[(numero, colonne['source'])] = _source_lisible(decision)
-            places += 1
+            cle = ligne.get('ID produit')
+            for col, valeur in reprises.get(feuille, {}).get(cle, {}).items():
+                cellules[(numero, col)] = valeur
+            if 'composition' in colonne and cle in compositions:
+                texte, source = compositions[cle]
+                cellules.setdefault((numero, colonne['composition']), texte)
+                if 'source' in colonne:
+                    cellules.setdefault((numero, colonne['source']), source)
+                places += 1
         ecritures[feuille] = cellules
 
     sortie = args.sortie or _sortie_par_defaut(args.classeur)
     ecrites, ignorees = catalogue.remplis(args.classeur, sortie, ecritures)
     conforme, ecarts = catalogue.verifie_integrite(args.classeur, sortie, colonnes)
-    print(f'arbitrages tranchés : {len(retenues)} ; lignes concernées : {places}')
+    print(f'compositions : {nb_arbitrages} arbitrages, {nb_collecte} relevés validés ; '
+          f'lignes concernées : {places}')
+    if args.reprendre:
+        print(f'reprises du classeur précédent : '
+              f'{sum(len(v) for v in reprises.values())} lignes')
     print(f'écrites : {ecrites} ; déjà remplies, non touchées : {ignorees}')
     print(f'intégrité du classeur : {"conforme" if conforme else "ÉCARTS " + str(ecarts[:3])}')
     print(f'→ {sortie}')
     return 0 if conforme else 1
+
+
+def _source_collecte(candidat):
+    date = (candidat.get('releve_le') or '')[:10]
+    reference = candidat.get('reference_formule')
+    if candidat.get('source') == 'emballage':
+        morceaux = [f"emballage photographié — {candidat.get('photo')}"]
+    else:
+        morceaux = [f"site officiel de la marque — {candidat['url']}"]
+    if date:
+        morceaux.append(f'relevé le {date}')
+    if reference:
+        morceaux.append(f'référence de formule {reference}')
+    morceaux.append('robot catalogue, relu')
+    return ' ; '.join(morceaux)
 
 
 def _source_lisible(decision):
@@ -251,12 +338,14 @@ def commande_explorer(args):
         candidats = collecte.candidats_de_page(page, url, cat.lexique)
         recevables = [c for c in candidats if c['recevable']]
         if recevables:
-            lues.append(dict(recevables[0], titre=collecte.titre_de_page(page)))
+            lues.append(dict(recevables[0], titre=collecte.titre_de_page(page),
+                             annonce_nouvelle_formule=collecte.annonce_nouvelle_formule(page)))
         if numero % 25 == 0:
             print(f'   {numero}/{len(retenues)} pages lues, '
                   f'{len(lues)} avec une liste INCI recevable', flush=True)
 
     attributions = collecte.attribue(lues, fiches, args.marque)
+    releve_le = time.strftime('%Y-%m-%d')
 
     chemin_candidats = os.path.join(args.dossier, f'{base}_candidats.jsonl')
     chemin_revue = os.path.join(args.dossier, f'{base}_a_relire.xlsx')
@@ -289,6 +378,7 @@ def commande_explorer(args):
             ])
             if page:
                 sortie.write(json.dumps(dict(page, id=fiche['id'],
+                                             releve_le=releve_le,
                                              libelle=fiche['libelle'],
                                              marque=args.marque,
                                              officielle=officielle,
@@ -322,6 +412,115 @@ def commande_demander(args):
         print(f"   {entree['references']:4d}  {entree['marque']}")
     print(f'→ {args.dossier}')
     return 0
+
+
+# ── photos ───────────────────────────────────────────────────────────────────
+
+COLONNES_PHOTOS = [
+    ('Photo', 24), ('ID produit', 20), ('Code-barres', 15), ('Libellé', 40),
+    ('Identification', 30), ('Recevable', 10), ('Refus', 40), ('Ingrédients', 10),
+    ('Coquilles', 10), ('Mots à vérifier (lecture → nom proche)', 60),
+    ('Composition lue', 90), ('Composition corrigée (relecture)', 90),
+    ('Validé (oui / non)', 12), ('Texte lu sur la photo', 80),
+]
+TEXTE_BRUT_MAX = 3000
+
+
+def commande_photos(args):
+    """Photos d'emballage → classeur à relire. N'écrit rien au catalogue."""
+    import openpyxl
+    import photos
+    tesseract, zbar = photos.outils()
+    if not tesseract:
+        print('tesseract introuvable : voir l\'en-tête de scripts/catalogue/photos.py',
+              file=sys.stderr)
+        return 2
+    if not zbar:
+        print('zbarimg absent : identification par le nom de fichier seulement',
+              file=sys.stderr)
+    cat = charge_catalogue(args.catalogue)
+    _, lignes = catalogue.lis_feuille(args.demandes, 'Compositions manquantes')
+    par_id = {str(l.get('ID produit')).upper(): l for l in lignes if l.get('ID produit')}
+    par_code = {str(l.get('Code-barres')): l for l in lignes if l.get('Code-barres')}
+    ecritures = photos.ecritures_attestees(cat.lignes, catalogue.COL_INCI)
+
+    chemins = photos.photos_du_dossier(args.dossier)
+    if not chemins:
+        print(f'aucune photo dans {args.dossier}', file=sys.stderr)
+        return 2
+    classeur = openpyxl.Workbook()
+    onglet = classeur.active
+    onglet.title = 'Photos à relire'
+    onglet.append([titre for titre, _ in COLONNES_PHOTOS])
+    for numero, (_, largeur) in enumerate(COLONNES_PHOTOS, start=1):
+        onglet.column_dimensions[openpyxl.utils.get_column_letter(numero)].width = largeur
+    onglet.freeze_panes = 'C2'
+    bilan = {'lues': 0, 'identifiees': 0, 'recevables': 0, 'sans_coquille': 0}
+    with open(args.candidats, 'w', encoding='utf-8') as sortie:
+        for chemin in chemins:
+            lu = photos.lis_photo(chemin, par_id, par_code, cat.lexique, ecritures)
+            bilan['lues'] += 1
+            bilan['identifiees'] += bool(lu['id'])
+            bilan['recevables'] += bool(lu['recevable'])
+            bilan['sans_coquille'] += bool(lu['recevable'] and not lu['mesures']['coquilles'])
+            onglet.append([
+                lu['photo'], lu['id'], lu['code_barres'], lu['libelle'], lu['identification'],
+                'oui' if lu['recevable'] else 'non', ' ; '.join(lu['refus']) or None,
+                lu['mesures']['nb'], lu['mesures']['coquilles'],
+                '\n'.join(lu['suggestions']) or None, lu['composition'] or None,
+                None, None, (lu['texte_brut'] or '')[:TEXTE_BRUT_MAX],
+            ])
+            sortie.write(json.dumps({k: v for k, v in lu.items() if k != 'texte_brut'},
+                                    ensure_ascii=False) + '\n')
+    classeur.save(args.sortie)
+    print(f"photos lues : {bilan['lues']} ; identifiées : {bilan['identifiees']} ; "
+          f"liste recevable : {bilan['recevables']} (dont sans mot douteux : "
+          f"{bilan['sans_coquille']})")
+    print('rien n\'est écrit au catalogue : relire, corriger d\'après la photo, '
+          'marquer « oui », puis lancer photos-relues')
+    print(f'→ {args.sortie}')
+    return 0
+
+
+def commande_photos_relues(args):
+    """Classeur de photos relu → candidats + liste des ID validés, pour completer.
+
+    Seules passent les lignes marquées « oui », identifiées, dont la composition
+    (corrigée si la colonne est remplie) est recevable et SANS mot douteux.
+    """
+    import collecte
+    cat = charge_catalogue(args.catalogue)
+    _, lignes = catalogue.lis_feuille(args.classeur, 'Photos à relire')
+    retenues, refusees = [], []
+    for ligne in lignes:
+        if str(ligne.get('Validé (oui / non)') or '').strip().lower() != 'oui':
+            continue
+        texte = (ligne.get('Composition corrigée (relecture)')
+                 or ligne.get('Composition lue') or '').strip()
+        texte = inci.pour_ecriture(texte)
+        recevable, refus, mesures = collecte.evalue(texte, cat.lexique)
+        if not ligne.get('ID produit'):
+            refusees.append((ligne.get('Photo'), 'produit non identifié'))
+        elif not recevable:
+            refusees.append((ligne.get('Photo'), '; '.join(refus)))
+        elif mesures['coquilles']:
+            refusees.append((ligne.get('Photo'), f"{mesures['coquilles']} mot(s) douteux : "
+                                                 f"corriger la composition d'après la photo"))
+        else:
+            retenues.append({'id': ligne['ID produit'], 'composition': texte,
+                             'photo': ligne.get('Photo'), 'source': 'emballage',
+                             'releve_le': time.strftime('%Y-%m-%d')})
+    with open(args.candidats_sortie, 'w', encoding='utf-8') as sortie:
+        for r in retenues:
+            sortie.write(json.dumps(r, ensure_ascii=False) + '\n')
+    with open(args.valides_sortie, 'w', encoding='utf-8') as sortie:
+        for r in retenues:
+            sortie.write(f"{r['id']}  # photo {r['photo']}\n")
+    print(f'validées et contrôlées : {len(retenues)} ; refusées : {len(refusees)}')
+    for photo, motif in refusees[:20]:
+        print(f'   {photo} : {motif}')
+    print(f'→ {args.candidats_sortie} + {args.valides_sortie} (à passer à completer)')
+    return 0 if not refusees else 1
 
 
 # ── verifier ─────────────────────────────────────────────────────────────────
@@ -395,9 +594,29 @@ def construis_analyseur():
     completer = commandes.add_parser(
         'completer', help='reporter les arbitrages dans le classeur de demandes')
     completer.add_argument('classeur')
-    completer.add_argument('--arbitrages', default='arbitrages.jsonl')
+    completer.add_argument('--arbitrages', help='journal produit par arbitrer')
+    completer.add_argument('--candidats', help='candidats.jsonl produit par explorer')
+    completer.add_argument('--valides', help='ID produit relus et acceptés, un par ligne')
+    completer.add_argument('--reprendre',
+                           help='classeur déjà rempli dont on reprend les cellules')
     completer.add_argument('--sortie')
     completer.set_defaults(fonction=commande_completer)
+
+    lecture = commandes.add_parser(
+        'photos', help='lire des photos d\'emballage → classeur à relire')
+    lecture.add_argument('dossier', help='dossier des photos')
+    lecture.add_argument('--demandes', required=True,
+                         help='classeur de demandes (onglet Compositions manquantes)')
+    lecture.add_argument('--sortie', default='photos_a_relire.xlsx')
+    lecture.add_argument('--candidats', default='photos_candidats.jsonl')
+    lecture.set_defaults(fonction=commande_photos)
+
+    relues = commandes.add_parser(
+        'photos-relues', help='classeur de photos relu → entrées pour completer')
+    relues.add_argument('classeur')
+    relues.add_argument('--candidats-sortie', default='photos_relues.jsonl')
+    relues.add_argument('--valides-sortie', default='photos_valides.txt')
+    relues.set_defaults(fonction=commande_photos_relues)
 
     collecter = commandes.add_parser(
         'collecter', help='chercher les compositions sur les sites de marque')

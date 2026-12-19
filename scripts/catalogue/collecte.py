@@ -315,10 +315,52 @@ def _premier_paragraphe(suite):
     return paragraphe.replace('\n', ' ')
 
 
-def blocs_candidats(page):
-    """Morceaux de texte qui suivent un intitulé de composition."""
-    texte = texte_de_page(page)
+# Données structurées schema.org (JSON-LD). Piège réel (caudalie.com, gamme
+# Resveratrol-Lift) : la liste n'est pas dans le texte affiché mais dans
+# « additionalProperty » : {"name": "Liste complète d'ingrédients", "value": …}.
+JSON_LD = re.compile(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+                     re.I | re.S)
+CLES_INGREDIENTS = re.compile(r'^(?:ingredients?|inci|composition)$', re.I)
+PROFONDEUR_MAX_JSON = 12
+
+
+def _valeurs_ingredients(noeud, profondeur=0):
+    if profondeur > PROFONDEUR_MAX_JSON:
+        return
+    if isinstance(noeud, list):
+        for element in noeud:
+            yield from _valeurs_ingredients(element, profondeur + 1)
+    elif isinstance(noeud, dict):
+        nom, valeur = noeud.get('name'), noeud.get('value')
+        if isinstance(nom, str) and isinstance(valeur, str) and INTITULES.search(nom):
+            yield valeur
+        for cle, enfant in noeud.items():
+            if isinstance(enfant, str) and CLES_INGREDIENTS.match(cle):
+                yield enfant
+            elif isinstance(enfant, (dict, list)):
+                yield from _valeurs_ingredients(enfant, profondeur + 1)
+
+
+def blocs_json_ld(page):
+    """Listes d'ingrédients déclarées dans les données structurées de la page."""
     trouves = []
+    for brut in JSON_LD.findall(page):
+        try:
+            donnees = json.loads(html.unescape(brut.strip()))
+        except ValueError:
+            continue
+        for valeur in _valeurs_ingredients(donnees):
+            valeur = re.sub(r'\s+', ' ', html.unescape(valeur)).strip()
+            if len(valeur) >= LONGUEUR_MIN_BLOC and valeur not in trouves:
+                trouves.append(valeur)
+    return trouves
+
+
+def blocs_candidats(page):
+    """Morceaux de texte qui suivent un intitulé de composition, données
+    structurées comprises."""
+    texte = texte_de_page(page)
+    trouves = blocs_json_ld(page)
     for marque in INTITULES.finditer(texte):
         suite = texte[marque.end():marque.end() + LONGUEUR_MAX_BLOC]
         arret = INTITULES_SUIVANTS.search(suite)
@@ -522,7 +564,7 @@ def _familles(mots, familles):
 # (J, JR, N, PS, PN, TP), que mots_cles écarte : on les lit à part, côté fiche
 # seulement — côté page, « J'adore » ou « n° » ne veulent rien dire.
 NUIT_PAGE = re.compile(r'\b(?:nuit|night)\b')
-NUIT_FICHE = re.compile(r'\b(?:nuit|night|n)\b')
+NUIT_FICHE = re.compile(r'\b(?:nuit|night|nt|n)\b')
 
 TYPES_DE_PEAU = (
     ('tres_seche', r'\btres\s+seches?\b', r'\bpts\b'),
@@ -609,7 +651,8 @@ MARGE_AMBIGUITE = 0.90        # le second à 90 % du premier : on ne choisit pas
 # Mots d'un libellé qui ne disent rien de la formule : un duo de deux flacons
 # identiques, une recharge, ont la composition du produit seul.
 MOTS_SANS_EFFET_SUR_LA_FORMULE = {'duo', 'recharge', 'rech', 'eco', 'format', 'voyage'}
-PLUSIEURS_PRODUITS = re.compile(r'\+|\b(?:coffret|kit|routine|trousse|set)\b', re.I)
+# « + » après un chiffre est un indice de protection (« SPF50+ »), pas un ajout.
+PLUSIEURS_PRODUITS = re.compile(r'(?<![\d+])\+|\b(?:coffret|kit|routine|trousse|set)\b', re.I)
 
 
 def evalue_correspondance(libelle_page, libelle_fiche, marque, url=None):
@@ -624,7 +667,13 @@ def evalue_correspondance(libelle_page, libelle_fiche, marque, url=None):
     mots_fiche = mots_cles(libelle_fiche) - mots_marque - MOTS_SANS_EFFET_SUR_LA_FORMULE
     if not mots_page or not mots_fiche:
         return False, 'libellé inexploitable', 0.0
-    pris_page, pris_fiche = _apparies(mots_page, mots_fiche)
+    pris_page, _ = _apparies(mots_page, mots_fiche)
+    # Le nom de gamme manque souvent au titre mais figure dans l'adresse :
+    # « Masque Peeling à l'Acide Glycolique » / « …-glycolique-vinoperfect-328 ».
+    # L'adresse peut donc justifier un mot du libellé ; la part du TITRE couverte
+    # par le libellé, elle, reste calculée sur le titre seul.
+    _, pris_fiche = _apparies(mots_page | mots_du_produit_dans_l_adresse(url) - mots_marque,
+                              mots_fiche)
     if len(pris_fiche) < min(MOTS_COMMUNS_MIN, len(mots_fiche)):
         return False, f'dénominations trop éloignées ({sorted(pris_fiche)})', 0.0
     couverture_fiche = len(pris_fiche) / len(mots_fiche)
@@ -640,6 +689,18 @@ def evalue_correspondance(libelle_page, libelle_fiche, marque, url=None):
         cote_page, cote_fiche = _familles(mots_page, familles), _familles(mots_fiche, familles)
         if cote_page and cote_fiche and cote_page != cote_fiche:
             return False, (f'{nom} différent ({sorted(cote_page)} / {sorted(cote_fiche)})'), 0.0
+    # Un libellé sans zone désigne d'ordinaire un soin du visage. Piège réel
+    # (caudalie.com) : « VINOPERFECT CR JR EC A-TAC » (crème de jour) attribuée
+    # à la « Crème Mains Anti-Taches ».
+    # Exception : tout le reste du titre se retrouve dans le libellé — « Baume-
+    # Huile Hydratant "Tonic" - Corps » pour « BAUME-HLE HYDRATANT "TONIC" » :
+    # c'est le même nom, la zone en plus.
+    zones_page = _familles(mots_page, ZONES)
+    hors_zone = {m for m in mots_page if not _familles({m}, ZONES)}
+    if (zones_page and 'visage' not in zones_page and not _familles(mots_fiche, ZONES)
+            and not hors_zone <= pris_page):
+        return False, (f'zone différente ({sorted(zones_page)} / non précisée, '
+                       f'donc visage d\'ordinaire)'), 0.0
 
     divergence = _marqueurs_abreges(libelle_page, libelle_fiche, url)
     if divergence:
@@ -651,7 +712,9 @@ def evalue_correspondance(libelle_page, libelle_fiche, marque, url=None):
     # « Photoderm KID » et « Photoderm » sont deux produits. Dans le doute on
     # refuse, et la marque sera sollicitée — c'est le sens de la consigne n°3.
     for nom in ('teinte', 'enfant', 'spf', 'dosage'):
-        a, b = variantes_page[nom], variantes_fiche[nom]
+        # « bronzant » / « bronzante » : le même marqueur accordé autrement.
+        a = {m.rstrip('es') for m in variantes_page[nom]}
+        b = {m.rstrip('es') for m in variantes_fiche[nom]}
         if a != b:
             return False, (f'variante « {nom} » différente ({sorted(a) or "aucune"} / '
                            f'{sorted(b) or "aucune"}) : consigne n°3'), 0.0
@@ -679,8 +742,19 @@ ACTIFS_DE_RELANCE = ('niacinamide', 'retinol', 'vitamine', 'hyaluronique', 'coll
                      'squalane', 'probiotique')
 
 
+NOUVELLE_FORMULE_ANNONCEE = re.compile(
+    r'nouvelle\s+(?:formule|formulation|gamme|version)|reformul|new\s+formula', re.I)
+
+
+def annonce_nouvelle_formule(page):
+    return bool(NOUVELLE_FORMULE_ANNONCEE.search(texte_de_page(page)))
+
+
 def points_a_verifier(page, libelle_fiche):
     points = []
+    if page.get('annonce_nouvelle_formule'):
+        points.append('la page annonce une nouvelle formule ou une nouvelle gamme : '
+                      'vérifier que la fiche ne désigne pas l\'ancienne')
     coquilles = (page.get('mesures') or {}).get('coquilles') or 0
     if coquilles:
         points.append(f'{coquilles} coquille(s) dans la liste du site : la corriger '
@@ -757,6 +831,26 @@ def titre_de_page(page):
             if texte:
                 return texte
     return ''
+
+
+MOTS_MIN_SEGMENT_PRODUIT = 3
+
+
+def mots_du_produit_dans_l_adresse(url):
+    """Mots du segment d'adresse qui nomme le produit (le plus long), sinon rien.
+
+    Les autres segments sont des rubriques (« soins-visage », « p », « CS0024 »)
+    qui ajouteraient des mots sans rapport avec le produit.
+    """
+    if not url:
+        return set()
+    chemin = urllib.parse.unquote(urllib.parse.urlsplit(url).path)
+    segments = [re.sub(r'\.[a-z]{2,5}$', '', seg) for seg in chemin.split('/')]
+    segments = [seg for seg in segments if len(re.split(r'[-_]+', seg)) >= MOTS_MIN_SEGMENT_PRODUIT]
+    if not segments:
+        return set()
+    produit = max(segments, key=lambda seg: len(re.split(r'[-_]+', seg)))
+    return mots_cles(re.sub(r'[-_]+', ' ', produit))
 
 
 def mots_d_adresse(url):

@@ -2,11 +2,14 @@
 """
 Agent Catalogue — dossiers de demande aux marques
 
-Le robot ne retrouvera pas tout. Sur les 10 052 compositions manquantes, environ
-2 000 à 2 700 sont accessibles sur les sites de marque ; les ~7 500 autres ne
-sont publiées nulle part et il faut les demander. Ce module prépare ces
-demandes : un classeur par marque, prêt à être renvoyé rempli, et le texte du
-courriel qui l'accompagne.
+Le robot ne retrouvera pas tout. Mesuré sur quatre sites de marque (décembre
+2026), il couvre 300 à 900 des 10 052 compositions manquantes au mieux : les
+sites ne montrent que la gamme actuelle. Le reste se demande. Ce module prépare
+ces demandes : un classeur par marque, prêt à être renvoyé rempli, et le texte
+du courriel qui l'accompagne.
+
+La même demande sert au tri entre produits encore vendus et produits arrêtés :
+la marque est la mieux placée pour le dire, d'où la dernière colonne.
 
 Le classeur produit a EXACTEMENT les colonnes que Momo réintègre (ID produit,
 code-barres, libellé, composition, source) : une réponse remplie se recolle
@@ -33,6 +36,9 @@ COLONNES_DEMANDE = [
     ('Contenance / format', 20),
     ('Composition INCI complète, dans l\'ordre officiel', 90),
     ('Source (emballage, fiche technique, site)', 34),
+    # Ajoutée en dernière position : les colonnes que Momo réintègre gardent
+    # leur place et leur intitulé.
+    ('Toujours commercialisé en France ? (oui / non)', 20),
 ]
 
 # Ce que la marque doit lire avant de remplir : ce sont les consignes de Momo,
@@ -50,8 +56,9 @@ NOTICE = [
     "3. Une composition ne vaut que pour la formule exacte de la référence : "
     "une version teintée, enfant, ou à SPF différent doit être renseignée sur "
     "sa propre ligne.",
-    "4. Si une référence n'est plus commercialisée, écrivez-le dans la colonne "
-    "« Source » plutôt que de laisser la ligne vide.",
+    "4. Pour chaque référence, indiquez dans la dernière colonne si elle est "
+    "toujours commercialisée en France (oui / non). Pour une référence arrêtée, "
+    "la composition n'est pas nécessaire.",
     "5. En cas de doute sur une référence, laissez la ligne vide : une case "
     "vide se redemande, une composition erronée se retrouve dans une "
     "application utilisée par des personnes allergiques ou enceintes.",
@@ -76,8 +83,9 @@ Deux précisions utiles :
 — la liste doit être complète et dans l'ordre officiel de l'emballage ;
 — en nomenclature INCI, et non en traduction française.
 
-Si une référence n'est plus commercialisée, l'indiquer dans la colonne
-« Source » nous suffit.
+Pour chaque référence, la dernière colonne demande simplement si elle est
+toujours commercialisée en France. Pour une référence arrêtée, ce « non » nous
+suffit : inutile d'en chercher la composition.
 
 Nous restons à votre disposition pour toute question, et vous remercions par
 avance du temps que vous voudrez bien y consacrer.
@@ -134,6 +142,7 @@ def ecris_dossier(marque, lignes, dossier, cat=None, signature='L\'équipe SkinM
             ligne.get('Code-barres'),
             ligne.get('Libellé') or ligne.get('Nom officiel'),
             (cat.par_id.get(identifiant, {}).get(catalogue.COL_FORMAT) if cat else None),
+            None,
             None,
             None,
         ])

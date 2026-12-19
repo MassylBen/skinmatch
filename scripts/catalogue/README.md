@@ -10,7 +10,7 @@ est dans **`agents/catalogue/CLAUDE.md`**. À lire avant toute modification.
 
 ```bash
 pip install -r scripts/catalogue/requirements.txt   # openpyxl, rien d'autre
-python3 scripts/catalogue/bot.py tester             # 98 tests
+python3 scripts/catalogue/bot.py tester             # 111 tests (OCR : apt install tesseract-ocr tesseract-ocr-fra zbar-tools)
 ```
 
 ## Commandes
@@ -24,6 +24,9 @@ $BOT arbitrer compositions_a_trancher.xlsx
 
 # 2. Reporter les arbitrages dans le classeur de demandes
 $BOT completer demandes_fournisseurs.xlsx --arbitrages arbitrages.jsonl
+#    ou des candidats relus (seuls les ID listés passent), en reprenant une version antérieure
+$BOT completer demandes_fournisseurs.xlsx --candidats candidats.jsonl --valides ids_valides.txt \
+     --reprendre demandes_fournisseurs_REMPLI.xlsx --sortie demandes_v4.xlsx
 
 # 3. Chercher les compositions sur les sites de marque
 #    a) toute une marque, à partir de son sitemap (1 requête / 2 s, robots.txt respecté)
@@ -32,6 +35,11 @@ $BOT explorer --marque Nuxe --site https://www.nuxe.com \
 #    → collecte/nuxe_a_relire.xlsx (une ligne par fiche, à relire) + nuxe_candidats.jsonl
 #    b) des adresses déjà connues
 $BOT collecter --pages pages.json --sortie candidats.jsonl
+
+# 3 bis. Lire des photos d'emballage (nom de fichier = ID PHA-/PRD- ou EAN, sinon code-barres lu)
+$BOT photos photos_rayon/ --demandes demandes_fournisseurs.xlsx
+#    → photos_a_relire.xlsx : corriger, mettre « oui », puis
+$BOT photos-relues photos_a_relire.xlsx   # → photos_relues.jsonl + photos_valides.txt (pour completer)
 
 # 4. Préparer les demandes aux marques (classeur + courriel, par marque)
 $BOT demander demandes_fournisseurs.xlsx --dossier demandes_marques --marques 50
@@ -63,18 +71,21 @@ composition fausse arrive devant une utilisatrice allergique.
 | Poste | Volume |
 |-------|--------|
 | Arbitrages tranchés | 129 / 333 |
-| Compositions récupérables sur les sites de marque | 300 à 900 (mesuré : 34 sûres + 15 à vérifier sur 551 fiches de 4 marques) |
+| Compositions récupérables sur les sites de marque | 300 à 900 (mesuré : 36 validées + 31 à vérifier sur 551 fiches de 4 marques) |
 | À demander aux marques | plus de 9 000, sur 1 172 marques |
 | Couverture des 50 premières marques | ~35 % du reste |
 
 ## Essai réel (18 décembre 2026)
 
-| Marque | Fiches sans composition | Attribuées | Sans réserve | À vérifier |
-|--------|------------------------:|-----------:|-------------:|-----------:|
+| Marque | Fiches sans composition | Attribuées | Validées après relecture | À vérifier |
+|--------|------------------------:|-----------:|-------------------------:|-----------:|
 | NUXE | 169 | 7 | 7 | 0 |
-| Caudalie | 116 | 22 | 16 | 6 |
-| Clarins | 168 | 20 | 11 | 9 |
+| Caudalie | 116 | 33 | 17 | 16 |
+| Clarins | 168 | 27 | 12 | 15 |
 | Uriage | 98 | 0 | 0 | 0 |
+| **Total** | **551** | **67** | **36** | **31** |
+
+Les 36 validées sont reportées dans le classeur v4 (`completer --candidats`).
 
 Chaque attribution a été relue à la main ; les erreurs trouvées sont devenues
 des règles et des tests (tableau des pièges dans `agents/catalogue/CLAUDE.md`).
@@ -91,5 +102,8 @@ Après correction, aucune attribution fausse connue.
 - La composition relevée est la formule actuelle ; une fiche ancienne peut
   désigner la précédente. La colonne « Points à vérifier » signale les relances
   visibles dans le titre de la page, pas toutes.
-- `completer` ne reporte pas les codes-barres : c'est ce qui les avait fait
-  disparaître du classeur v2.
+- L'OCR n'a été éprouvé que sur des photos fabriquées (27/27, 32/32, 27/27,
+  27/27 ingrédients) : une vraie photo de rayon (reflets, courbure) demandera
+  plus de relecture. Rien n'est écrit sans « oui » humain.
+- L'absence d'un produit sur le site de sa marque est un indice d'arrêt, pas une
+  preuve : aucune fiche n'est marquée `deprecated` sur ce motif.

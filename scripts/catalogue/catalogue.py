@@ -75,6 +75,17 @@ def lis_feuille(chemin, feuille):
     return entetes, lignes
 
 
+def nombre_de_lignes(chemin, feuille):
+    """Dernière ligne non vide de la feuille, en-tête compris."""
+    classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)
+    derniere = 0
+    for numero, brut in enumerate(classeur[feuille].iter_rows(values_only=True), start=1):
+        if brut is not None and any(v is not None for v in brut):
+            derniere = numero
+    classeur.close()
+    return derniere
+
+
 def lis_classeur(chemin):
     """Rend {nom de feuille: lignes}."""
     classeur = openpyxl.load_workbook(chemin, read_only=True, data_only=True)

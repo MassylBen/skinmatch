@@ -83,18 +83,22 @@ Sur les 28 marques dont le site **a** été exploité, le taux historique est de
 de vrais sites le 18 décembre 2026 (commande `explorer`, relecture manuelle de
 chaque attribution) :
 
-| Marque | Fiches sans composition | Attribuées | Sans réserve | À vérifier | Pourquoi si peu |
-|--------|------------------------:|-----------:|-------------:|-----------:|-----------------|
-| NUXE | 169 | 7 | 7 | 0 | 152 fiches = gammes arrêtées (Bio Beauté, Aroma Perfection, autobronzants) : aucune page actuelle ne s'en approche |
-| Caudalie | 116 | 22 | 16 | 6 | idem ; 3 listes du site ont des coquilles, 3 fiches visent peut-être l'ancien masque |
-| Clarins | 168 | 20 | 11 | 9 | idem ; 8 pages annoncent une relance (« à la Niacinamide », « [Advanced] ») |
+| Marque | Fiches sans composition | Attribuées | Validées après relecture | À vérifier | Pourquoi si peu |
+|--------|------------------------:|-----------:|-------------------------:|-----------:|-----------------|
+| NUXE | 169 | 7 | 7 | 0 | 152 fiches sans page proche (Bio Beauté, Aroma Perfection, autobronzants) : **indice** d'arrêt, non prouvé |
+| Caudalie | 116 | 33 | 17 | 16 | gamme Resveratrol relancée, laits devenus « Lait d'amande », coquilles dans 3 listes du site |
+| Clarins | 168 | 27 | 12 | 15 | relances annoncées (« à la Niacinamide », « [Advanced] »), abréviations non élucidées |
 | Uriage | 98 | 0 | 0 | 0 | site en JavaScript : la composition n'est pas dans le HTML reçu |
-| **Total** | **551** | **49 (9 %)** | **34 (6 %)** | **15** | |
+| **Total** | **551** | **67 (12 %)** | **36 (7 %)** | **31** | |
 
-La raison de fond : un site de marque ne montre que la gamme **actuelle**, dont
-les compositions sont déjà presque toutes au catalogue. Les fiches qui manquent
-sont surtout d'anciennes références. Les sites lus par le passé l'avaient été
-quand ces produits étaient encore en vente.
+Les 36 validées sont reportées dans `demandes_fournisseurs_v4.xlsx` (source :
+« site officiel de la marque — URL ; relevé le 2026-12-18 ; robot catalogue, relu »).
+
+Probable raison de fond : un site de marque ne montre que la gamme **actuelle**,
+dont les compositions sont déjà presque toutes au catalogue. Les fiches qui
+manquent sont *peut-être* d'anciennes références, mais l'absence d'une page n'est
+qu'un indice : seule une source de statut (VIDAL, la marque, l'emballage en
+rayon) le prouve. Ne jamais marquer une fiche `deprecated` sur ce seul motif.
 
 Estimation corrigée : **300 à 900 compositions** au mieux par le robot sur les
 10 052, en supposant le site lisible (ni JavaScript, ni refus d'accès), ce qui
@@ -181,6 +185,15 @@ ORDRE_MINIMUM          = 0.85
 | **Relance de gamme** : la page montre la nouvelle formule | « Multi-Active **à la Niacinamide** », « Bright Plus **[Advanced]** », « Masque-crème **à la Centella** » | pas de refus automatique ; colonne « Points à vérifier » du classeur de relecture |
 | **Coquilles sur le site de la marque lui-même** | caudalie.com : « AQUAMATER/EAU », « GLYCERYI STEARATE », « POLYGLYCERIL-4 » | signalées dans « Points à vérifier » : corriger d'après l'emballage, ne jamais recopier |
 | **Site rendu en JavaScript** | uriage.com : 21 Ko de HTML, aucun ingrédient, 0 page sur 114 | hors de portée d'un robot sans navigateur : marque en demande |
+| **INCI seulement dans le JSON-LD** | Caudalie Resveratrol-Lift : liste absente du HTML visible, présente dans `<script type="application/ld+json">` | `blocs_json_ld` lit schema.org avant le texte |
+| **Nom de gamme seulement dans l'adresse** | le titre de page omet la gamme, l'URL la contient | les mots du segment produit de l'URL comptent pour la couverture du libellé |
+| **« SPF50+ » pris pour un coffret** | le « + » d'un indice solaire déclenchait la règle « plusieurs produits » | `PLUSIEURS_PRODUITS` ignore un « + » précédé d'un chiffre |
+| **Accord de variante** | « bronzant » / « bronzante » jugés différents | comparaison après `rstrip('es')` |
+| **Libellé sans zone = visage** | « VINOPERFECT CR JR EC A-TAC » attribué à une crème **mains** | refus si la page vise une autre zone que le visage, sauf si tout le reste du libellé concorde |
+| **« NT » = nuit** | abréviation de libellé parapharmacie | `NUIT_FICHE` reconnaît nuit/night/nt/n |
+| **Nouvelle formule annoncée** | « nouvelle formule », « nouvelle gamme » sur la page | signalé dans « Points à vérifier », jamais validé d'office |
+| **OCR : lignes vides parasites** | Tesseract coupait la liste à la première ligne vide (5/27 ingrédients) | on ne s'arrête sur une ligne vide que si la liste finit par un point |
+| **Ligne vide dans le classeur** | `completer` aurait décalé les reports | garde-fou `catalogue.nombre_de_lignes` : refus si le nombre de lignes change |
 
 ## Outils
 
@@ -191,16 +204,17 @@ ORDRE_MINIMUM          = 0.85
 | `catalogue.py` | lecture des classeurs, lexique INCI, écriture sans écrasement, contrôle d'intégrité |
 | `verification.py` | les règles R0–R4, les garde-fous, la transposabilité entre formats |
 | `collecte.py` | récupération des pages (robots.txt, délai, cache), extraction de la liste INCI, rapprochement page ↔ fiche |
-| `demandes.py` | dossiers de demande aux marques (classeur + courriel) |
+| `demandes.py` | dossiers de demande aux marques (classeur + courriel, avec « toujours commercialisé ? ») |
+| `photos.py` | lecture des photos d'emballage : OCR Tesseract (eng+fra), code-barres zbarimg, liste INCI, suggestions de coquilles (jamais de correction automatique) |
 | `bot.py` | orchestrateur en ligne de commande |
-| `tests/test_moteur.py` | 98 tests de non-régression, bâtis sur les pièges ci-dessus |
+| `tests/test_moteur.py` | 111 tests de non-régression, bâtis sur les pièges ci-dessus |
 
 ## Workflow obligatoire
 
 1. Lire le fichier cible EN ENTIER.
 2. Vérifier `TASKS.md` : personne d'autre ne travaille dessus.
 3. Modifier uniquement `scripts/catalogue/`.
-4. `python3 scripts/catalogue/bot.py tester` → **61/61**.
+4. `python3 scripts/catalogue/bot.py tester` → **111/111**.
 5. Si un seuil ou une heuristique d'appariement a bougé : **relancer la
    comparaison au lot des 333 arbitrages** et justifier chaque écart, ligne par
    ligne. Un écart non expliqué est une régression.
@@ -218,7 +232,12 @@ ORDRE_MINIMUM          = 0.85
    (`R3`).
 3. Tout le reste part en demande : `bot.py demander`, marques les plus lourdes
    d'abord.
-4. Avant renvoi à Momo : `bot.py verifier source.xlsx rempli.xlsx` →
+4. Photos d'emballage : `bot.py photos DOSSIER --demandes …` → `photos_a_relire.xlsx` ;
+   la relecture humaine corrige et met « oui » ; `bot.py photos-relues` ne garde
+   que les lignes identifiées, recevables, sans coquille et validées.
+5. Report : `bot.py completer … --candidats X.jsonl --valides ids.txt` (seuls les
+   ID relus passent ; `--reprendre` remet les valeurs d'une version antérieure).
+6. Avant renvoi à Momo : `bot.py verifier source.xlsx rempli.xlsx` →
    « conforme ». Sinon, ne rien envoyer.
 
 ## Interdictions

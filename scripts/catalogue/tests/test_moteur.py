@@ -9,6 +9,7 @@ réécrire les mêmes erreurs.
 
     python3 scripts/catalogue/tests/test_moteur.py
 """
+import json
 import os
 import shutil
 import sys
@@ -18,6 +19,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import bot                # noqa: E402
 import catalogue          # noqa: E402
 import collecte            # noqa: E402
 import codes_barres as cb  # noqa: E402
@@ -905,6 +907,62 @@ class TestMarqueursAbreges(unittest.TestCase):
                 bon, motif, _ = collecte.evalue_correspondance(titre, libelle, 'CLARINS', url)
                 self.assertEqual(bon, attendu, motif)
 
+    def test_vrais_cas_de_la_seconde_relecture(self):
+        cas = [
+            # nom de gamme seulement dans l'adresse
+            ("Masque Peeling à l'Acide Glycolique",
+             'https://fr.caudalie.com/p/328/masque-peeling-glycolique-vinoperfect-328.html',
+             'CAUDALIE VINOPERFECT MASQ PEEL TB50ML 1', 'CAUDALIE', True),
+            # libellé sans zone (visage) contre une page « mains »
+            ('Crème Mains Anti-Taches',
+             'https://fr.caudalie.com/p/463/creme-mains-anti-taches-vinoperfect-463.html',
+             'CAUDALIE VINOPERFECT CR JR EC A-TAC 50ML', 'CAUDALIE', False),
+            ('Crème Mains Anti-Taches',
+             'https://fr.caudalie.com/p/463/creme-mains-anti-taches-vinoperfect-463.html',
+             'CAUDALIE VINOPERFECT CREME MAINS 50ML', 'CAUDALIE', True),
+            # même nom, la zone en plus
+            ('Baume-Huile Hydratant "Tonic" - Corps',
+             'https://www.clarins.fr/baume-huile-tonic-/CS00566172.html',
+             'CLARINS BAUME-HLE HYDRATANT "TONIC" 200', 'CLARINS', True),
+            # « SPF50+ » n'est pas un coffret
+            ('Eau Solaire Très Haute Protection SPF50+',
+             'https://fr.caudalie.com/p/537R1/eau-solaire-tres-haute-protection-spf-50-537r1.html',
+             'CAUDALIE EAU SOLAIRE SPF50+ 75ML', 'CAUDALIE', True),
+            # « bronzant » / « bronzante »
+            ('Gelée Fraîche Auto-Bronzante Express Visage & Corps',
+             'https://www.clarins.fr/gelee-fraiche-auto-bronzante-express-visage--amp%3B-corps/CS01706076.html',
+             'CLARINS GELEE AUTO-BRONZANT EXPRESS 125', 'CLARINS', True),
+            # « NT » = nuit
+            ('Duo Crème Nuit Glycolique Anti-Taches & sa recharge',
+             'https://fr.caudalie.com/p/vir-462-465/duo-creme-nuit-glycolique-anti-taches-vinoperfect-x.html',
+             'CAUDALIE VINOPERFECT CR JR PP TB40ML', 'CAUDALIE', False),
+        ]
+        for titre, url, libelle, marque, attendu in cas:
+            with self.subTest(libelle=libelle):
+                bon, motif, _ = collecte.evalue_correspondance(titre, libelle, marque, url)
+                self.assertEqual(bon, attendu, motif)
+
+    def test_coffret_toujours_refuse(self):
+        self.assertFalse(collecte.correspond('Rêve de Miel Gel Lavant Surgras',
+                                             'NUXE REVE MIEL GEL SURG+CR CORPS 2X400', 'Nuxe')[0])
+
+    def test_liste_dans_les_donnees_structurees(self):
+        # Piège réel (caudalie.com, Resveratrol-Lift) : la liste n'est pas affichée.
+        page = ('<html><head><script type="application/ld+json">{"@type":"Product",'
+                '"name":"Sérum","additionalProperty":[{"@type":"PropertyValue",'
+                '"name":"Liste complète d\'ingrédients","value":"AQUA/WATER/EAU, BUTYLENE '
+                'GLYCOL, GLYCERIN, SQUALANE, TOCOPHERYL ACETATE, SODIUM HYALURONATE, '
+                'TRIPEPTIDE-1."}]}</script></head><body><h1>Sérum</h1></body></html>')
+        candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
+        self.assertTrue(candidat['recevable'], candidat['refus'])
+        self.assertTrue(candidat['composition'].startswith('AQUA/WATER/EAU'))
+
+    def test_nouvelle_formule_annoncee_signalee(self):
+        page = {'titre': 'Crème', 'url': 'https://x.fr/p', 'mesures': {'coquilles': 0},
+                'annonce_nouvelle_formule': True}
+        self.assertTrue(any('nouvelle formule' in p
+                            for p in collecte.points_a_verifier(page, 'CREME')))
+
     def test_abreviations_seulement_cote_fiche(self):
         self.assertFalse(collecte._de_nuit("N°1 de J'adore", cote_fiche=False))
         self.assertEqual(collecte.types_de_peau('Crème PS'), set())
@@ -941,6 +999,122 @@ class TestMarqueursAbreges(unittest.TestCase):
                 candidat = collecte.candidats_de_page(page, 'https://x.fr/p')[0]
                 self.assertNotIn(code, candidat['composition'])
                 self.assertEqual(candidat['reference_formule'], code)
+
+
+class TestCompleter(unittest.TestCase):
+    """Report dans le classeur de demandes : rien sans validation humaine, rien de perdu."""
+
+    def setUp(self):
+        import argparse
+        import openpyxl
+        self.argparse = argparse
+        self.dossier = tempfile.mkdtemp()
+        self.source = os.path.join(self.dossier, 'demandes.xlsx')
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Compositions manquantes'
+        ws.append(['Marque', 'ID produit', 'Code-barres', 'Libellé', 'Catégorie', 'Pays',
+                   'Composition INCI (à remplir)', 'Source'])
+        ws.append(['NUXE', 'PHA-1', '1', 'NUXE LAIT', 'x', 'France', None, None])
+        ws.append(['NUXE', 'PHA-2', '2', 'NUXE EAU', 'x', 'France', None, None])
+        ws2 = wb.create_sheet('Plus commercialisés')
+        ws2.append(['Marque', 'ID produit', 'Code-barres', 'Libellé', 'Statut', 'Composition'])
+        ws2.append(['NUXE', 'PHA-9', '9', 'NUXE OLD', 'arrêté', None])
+        ws3 = wb.create_sheet('Codes-barres à fournir')
+        ws3.append(['ID produit', 'Marque', 'Produit', 'Proposé', 'Raison', 'Vérifié'])
+        ws3.append(['PRD-1', 'X', 'Y', None, None, None])
+        wb.save(self.source)
+        self.candidats = os.path.join(self.dossier, 'c.jsonl')
+        with open(self.candidats, 'w', encoding='utf-8') as f:
+            for i in ('PHA-1', 'PHA-2'):
+                f.write(json.dumps({'id': i, 'officielle': True, 'url': 'https://www.nuxe.com/p',
+                                    'composition': 'AQUA, GLYCERIN', 'releve_le': '2026-12-18'}) + '\n')
+        self.valides = os.path.join(self.dossier, 'v.txt')
+        with open(self.valides, 'w', encoding='utf-8') as f:
+            f.write('PHA-1  # relu\n')
+
+    def args(self, **k):
+        base = dict(classeur=self.source, arbitrages=None, candidats=None, valides=None,
+                    reprendre=None, sortie=os.path.join(self.dossier, 'sortie.xlsx'))
+        base.update(k)
+        return self.argparse.Namespace(**base)
+
+    def test_seuls_les_candidats_valides_sont_reportes(self):
+        self.assertEqual(bot.commande_completer(self.args(candidats=self.candidats,
+                                                          valides=self.valides)), 0)
+        _, lignes = catalogue.lis_feuille(os.path.join(self.dossier, 'sortie.xlsx'),
+                                          'Compositions manquantes')
+        self.assertEqual(lignes[0]['Composition INCI (à remplir)'], 'AQUA, GLYCERIN')
+        self.assertIn('site officiel', lignes[0]['Source'])
+        self.assertIsNone(lignes[1]['Composition INCI (à remplir)'])
+
+    def test_candidats_sans_liste_de_validation_refuses(self):
+        self.assertEqual(bot.commande_completer(self.args(candidats=self.candidats)), 2)
+
+    def test_reprise_conserve_les_codes_barres(self):
+        # Défaut réel du classeur v2 : les codes-barres vérifiés du v1 perdus.
+        import openpyxl
+        ancien = os.path.join(self.dossier, 'ancien.xlsx')
+        wb = openpyxl.load_workbook(self.source)
+        wb['Codes-barres à fournir'].cell(2, 6).value = '3264680000000'
+        wb.save(ancien)
+        self.assertEqual(bot.commande_completer(self.args(reprendre=ancien)), 0)
+        _, lignes = catalogue.lis_feuille(os.path.join(self.dossier, 'sortie.xlsx'),
+                                          'Codes-barres à fournir')
+        self.assertEqual(lignes[0]['Vérifié'], '3264680000000')
+
+    def test_ligne_vide_au_milieu_refusee(self):
+        import openpyxl
+        wb = openpyxl.load_workbook(self.source)
+        ws = wb['Compositions manquantes']
+        ws.insert_rows(3)
+        wb.save(self.source)
+        self.assertEqual(bot.commande_completer(self.args(candidats=self.candidats,
+                                                          valides=self.valides)), 2)
+
+
+class TestPhotos(unittest.TestCase):
+    """Lecture d'emballage : textes réellement rendus par la lecture automatique."""
+
+    def setUp(self):
+        import photos
+        self.photos = photos
+
+    def test_ligne_vide_au_milieu_de_la_liste(self):
+        # Rendu réel de tesseract : la liste était coupée à « GLYCERYL ».
+        texte = ('Crème hydratante - peaux sèches\n\nINGREDIENTS: AQUA / WATER, GLYCERIN, '
+                 'KAOLIN, SODIUM COCOYL ISETHIONATE, GLYCERYL\n\nSTEARATE SE, CETYL ALCOHOL, '
+                 'NIACINAMIDE, CARRAGEENAN, BETA-\nGLUCAN, CERAMIDE NP, XANTHAN\nGUM, BENZOIC '
+                 'ACID\n\nFabriqué en France - Lot 2408B\nPAO 12M 50mle\n')
+        liste = self.photos.liste_inci(texte)
+        self.assertIn('GLYCERYL STEARATE SE', liste)
+        self.assertIn('BETAGLUCAN', liste.replace('-', ''))
+        self.assertTrue(liste.endswith('BENZOIC ACID'), liste)
+        self.assertNotIn('Lot', liste)
+
+    def test_virgule_avant_la_ligne_vide(self):
+        texte = ('INGREDIENTS: AQUA, GLYCERIN, CAPRYLYL\nGLYCOL, HECTORITE,\n\n'
+                 'PHYTOSPHINGOSINE, BENZOIC ACID\n\nFabriqué en France\n')
+        self.assertTrue(self.photos.liste_inci(texte).endswith('PHYTOSPHINGOSINE, BENZOIC ACID'))
+
+    def test_point_final_puis_texte(self):
+        texte = ('Ingredients: Aqua, Glycerin, Squalane, Cetearyl Alcohol, Tocopherol.\n\n'
+                 'Une crème fondante qui hydrate 24h\n')
+        self.assertTrue(self.photos.liste_inci(texte).endswith('Tocopherol.'))
+
+    def test_identification_par_nom_de_fichier(self):
+        fiche = {'ID produit': 'PHA-3264680005930', 'Code-barres': '3264680005930'}
+        par_id, par_code = {'PHA-3264680005930': fiche}, {'3264680005930': fiche}
+        for nom in ('3264680005930.jpg', '3264680005930_2.jpg', 'PHA-3264680005930.png'):
+            with self.subTest(nom=nom):
+                self.assertIs(self.photos.identifie(nom, par_id, par_code)[0], fiche)
+        self.assertIsNone(self.photos.identifie('IMG_0043.jpg', par_id, par_code)[0])
+
+    def test_suggestion_sans_correction(self):
+        lexique = inci.Lexique({'glycerin', 'aqua', 'methylpropanediol', 'water'})
+        sortie = self.photos.suggestions('AQUA, METHYPROPANEDIOL', lexique,
+                                         {'methylpropanediol': 'Methylpropanediol'})
+        self.assertEqual(sortie, ['METHYPROPANEDIOL → Methylpropanediol ?'])
 
 
 class TestFormatsMultiples(unittest.TestCase):
