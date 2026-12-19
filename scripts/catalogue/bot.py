@@ -568,6 +568,62 @@ def _sortie_par_defaut(chemin):
     return f'{racine}_REMPLI{extension}'
 
 
+# ── statuts-vidal ────────────────────────────────────────────────────────────
+
+def commande_statuts_vidal(args):
+    """Statut commercial des fiches sans composition, par leur code EAN sur vidal.fr."""
+    import collecte
+    import vidal
+
+    _, lignes = catalogue.lis_feuille(args.demandes, 'Compositions manquantes')
+    fiches = [{'id': l.get('ID produit'), 'ean': l.get('Code-barres'),
+               'marque': str(l.get('Marque') or '').strip()}
+              for l in lignes
+              if l.get('ID produit') and vidal.gtin(l.get('Code-barres'))
+              and not str(l.get('Composition INCI (à remplir)') or '').strip()]
+    print(f'fiches sans composition avec un code-barres : {len(fiches)}')
+
+    journal = collecte.Journal(args.journal)
+    collecteur = collecte.Collecteur(cache=args.cache, journal=journal, delai=args.delai)
+    collecteur.taille_max = vidal.TAILLE_SITEMAP
+    urls = []
+    for sitemap in collecteur.sitemaps(vidal.RACINE):
+        urls.extend(collecteur.urls_du_sitemap(sitemap))
+    urls = [u for u in urls if vidal.PAGE_PRODUIT.match(u)]
+    print(f'pages parapharmacie au sitemap : {len(urls)}')
+
+    nb_fiches = {}
+    for f in fiches:
+        nb_fiches[f['marque']] = nb_fiches.get(f['marque'], 0) + 1
+    pages = {m: vidal.pages_de_marque(urls, m) for m in nb_fiches}
+    a_lire = vidal.ordre_de_lecture(nb_fiches, pages, args.max_pages)
+    retenues = set(a_lire)
+    couvertes = sum(nb_fiches[m] for m, p in pages.items() if p and p[0] in retenues)
+    print(f'marques présentes sur VIDAL : {sum(1 for p in pages.values() if p)} ; '
+          f'pages retenues : {len(a_lire)} ; fiches de ces marques : {couvertes}')
+
+    releves = {}
+    for numero, url in enumerate(a_lire, start=1):
+        releves[url] = vidal.presentations(collecteur.page(url) or '')
+        if numero % 250 == 0:
+            print(f'  {numero} pages lues', flush=True)
+        if collecteur.hote_ferme(vidal.HOTE):
+            print('vidal.fr a refusé l\'accès : arrêt', file=sys.stderr)
+            break
+    statuts = vidal.etablit(fiches, releves)
+    releve_le = time.strftime('%Y-%m-%d')
+    with open(args.sortie, 'w', encoding='utf-8') as sortie:
+        for pid, s in statuts.items():
+            sortie.write(json.dumps({'id': pid, 'releve_le': releve_le, **s},
+                                    ensure_ascii=False) + '\n')
+    vendus = sum(1 for s in statuts.values() if s['statut'] == 'commercialisé')
+    print(f'statut établi par le code EAN : {len(statuts)} fiches '
+          f'({vendus} commercialisées, {len(statuts) - vendus} arrêtées)')
+    print('rien n\'est écrit au catalogue : aucune fiche n\'est marquée sans relecture')
+    print(f'→ {args.sortie}')
+    return 0
+
+
 def _ecris_journal(chemin, decisions):
     os.makedirs(os.path.dirname(chemin) or '.', exist_ok=True)
     with open(chemin, 'w', encoding='utf-8') as fichier:
@@ -642,6 +698,18 @@ def construis_analyseur():
     explorer.add_argument('--delai', type=float, default=2.0,
                           help='secondes entre deux requêtes sur un même hôte')
     explorer.set_defaults(fonction=commande_explorer)
+
+    statuts = commandes.add_parser(
+        'statuts-vidal', help='statut commercial des fiches par leur code EAN sur vidal.fr')
+    statuts.add_argument('--demandes', required=True,
+                         help='classeur de demandes (onglet Compositions manquantes)')
+    statuts.add_argument('--sortie', default='statuts_vidal.jsonl')
+    statuts.add_argument('--cache', default='.cache_pages')
+    statuts.add_argument('--journal', default='vidal.jsonl')
+    statuts.add_argument('--max-pages', type=int, default=3000)
+    statuts.add_argument('--delai', type=float, default=2.0,
+                         help='secondes entre deux requêtes')
+    statuts.set_defaults(fonction=commande_statuts_vidal)
 
     demander = commandes.add_parser(
         'demander', help='préparer les dossiers de demande aux marques')

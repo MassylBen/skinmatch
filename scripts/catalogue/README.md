@@ -10,7 +10,7 @@ est dans **`agents/catalogue/CLAUDE.md`**. À lire avant toute modification.
 
 ```bash
 pip install -r scripts/catalogue/requirements.txt   # openpyxl, rien d'autre
-python3 scripts/catalogue/bot.py tester             # 111 tests (OCR : apt install tesseract-ocr tesseract-ocr-fra zbar-tools)
+python3 scripts/catalogue/bot.py tester             # 120 tests (OCR : apt install tesseract-ocr tesseract-ocr-fra zbar-tools)
 ```
 
 ## Commandes
@@ -40,6 +40,10 @@ $BOT collecter --pages pages.json --sortie candidats.jsonl
 $BOT photos photos_rayon/ --demandes demandes_fournisseurs.xlsx
 #    → photos_a_relire.xlsx : corriger, mettre « oui », puis
 $BOT photos-relues photos_a_relire.xlsx   # → photos_relues.jsonl + photos_valides.txt (pour completer)
+
+# 3 ter. Statut commercial par le code EAN sur vidal.fr (vendu / arrêté), sans rien écrire
+$BOT statuts-vidal --demandes demandes_fournisseurs.xlsx --max-pages 3000 --cache .cache_pages
+#    → statuts_vidal.jsonl : une ligne par fiche dont le code-barres figure TEL QUEL sur une page VIDAL
 
 # 4. Préparer les demandes aux marques (classeur + courriel, par marque)
 $BOT demander demandes_fournisseurs.xlsx --dossier demandes_marques --marques 50
@@ -93,12 +97,16 @@ Après correction, aucune attribution fausse connue.
 
 ## Limites connues
 
-- Un site de marque ne montre que la gamme actuelle. La plupart des fiches
-  sans composition sont d'anciennes références : aucune page ne leur correspond.
-- Sites rendus en JavaScript (uriage.com) : la composition n'est pas dans le
-  HTML, le robot ne la voit pas.
-- Sitemap hébergé sur un autre domaine (L'Occitane : `sitemap.fr.loccitane.com`) :
-  ce domaine doit être autorisé aussi.
+- Un site de marque ne montre que la gamme actuelle : beaucoup de fiches sans
+  composition n'y ont aucune page (indice d'arrêt, pas une preuve).
+- Sites rendus en JavaScript (uriage.com) : la composition vient de
+  `api.uriage.com`, que l'environnement n'autorise pas ; même rendue dans un
+  navigateur, la page reste vide.
+- Sites protégés contre les robots (L'Occitane : défi DataDome sur chaque fiche,
+  chemin interdit par son robots.txt ; EUR-Lex : page de défi) : le robot
+  s'arrête, on ne contourne pas. Marque en demande.
+- VIDAL ne donne pas la composition, seulement le statut ; et seulement pour les
+  fiches dont le code-barres y figure : les autres restent « inconnu ».
 - La composition relevée est la formule actuelle ; une fiche ancienne peut
   désigner la précédente. La colonne « Points à vérifier » signale les relances
   visibles dans le titre de la page, pas toutes.

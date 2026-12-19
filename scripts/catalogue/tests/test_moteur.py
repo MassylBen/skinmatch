@@ -25,6 +25,7 @@ import collecte            # noqa: E402
 import codes_barres as cb  # noqa: E402
 import inci                # noqa: E402
 import verification        # noqa: E402
+import vidal               # noqa: E402
 
 
 class TestNormalisation(unittest.TestCase):
@@ -1135,6 +1136,85 @@ class TestFormatsMultiples(unittest.TestCase):
         page, verdict, _ = collecte.attribue(pages, fiches, 'Nuxe')['f']
         self.assertIsNone(page)
         self.assertEqual(verdict, 'ambigu')
+
+
+PAGE_VIDAL = """
+<div class="block"><h2>Données administratives</h2>
+<div><span>AVENE BODY Gel gommage douceur T /200ml</span><span>Supprim&eacute;</span>
+<p>Remplacé par AVENE BODY Gel gommage douceur T/200ml</p>
+<dl><dt>Code&nbsp;EAN</dt><dd>3282770110944</dd><dt>Labo. Distributeur</dt><dd>Avène</dd></dl></div>
+<div><span>AVENE BODY Gel gommage douceur T/200ml</span><span>Commercialis&eacute;</span>
+<dl><dt>Code&nbsp;EAN</dt><dd>3282770152791</dd><dt>Remboursement</dt><dd>NR</dd></dl></div>
+</div>"""
+
+
+class TestVidal(unittest.TestCase):
+    """Statut par le code EAN sur vidal.fr : jamais par ressemblance de nom."""
+
+    def test_presentations_lues(self):
+        ps = vidal.presentations(PAGE_VIDAL)
+        self.assertEqual([(p['statut'], p['ean']) for p in ps],
+                         [('Supprimé', '3282770110944'), ('Commercialisé', '3282770152791')])
+        self.assertEqual(ps[0]['libelle'], 'AVENE BODY Gel gommage douceur T /200ml')
+
+    def test_code_13_au_lieu_du_code_ean(self):
+        page = ('<h2>Données administratives</h2><span>BIODERMA PHOTODERM AKN SPF30 Fl/100ml</span>'
+                '<span>Commercialisé</span><dt>Code ACL</dt><dd>5368934</dd>'
+                '<dt>Code 13</dt><dd>3401353689343</dd>')
+        self.assertEqual([p['ean'] for p in vidal.presentations(page)], ['3401353689343'])
+
+    def test_code_13_et_code_ean_tous_deux_gardes(self):
+        page = ('<h2>Données administratives</h2><span>ST PRO Genouillère T1</span><span>Commercialisé</span>'
+                '<dt>Code ACL</dt><dd>4024730</dd><dt>Code 13</dt><dd>3401040247306</dd>'
+                '<dt>Code EAN</dt><dd>4049772348565</dd>'
+                '<span>ST PRO Genouillère T2</span><span>Supprimé</span><dt>Code EAN</dt><dd>4049772348572</dd>')
+        ps = vidal.presentations(page)
+        self.assertEqual(ps[0]['codes'], ['3401040247306', '4049772348565'])
+        statuts = vidal.etablit([{'id': 'a', 'ean': '3401040247306'}, {'id': 'b', 'ean': '4049772348565'},
+                                 {'id': 'c', 'ean': '4049772348572'}], {'u': ps})
+        self.assertEqual({k: v['statut'] for k, v in statuts.items()},
+                         {'a': 'commercialisé', 'b': 'commercialisé', 'c': 'arrêté'})
+
+    def test_presentation_sans_code_ne_prend_pas_celui_de_la_suivante(self):
+        page = ('<h2>Données administratives</h2><span>PRODUIT A T/50ml</span><span>Supprimé</span>'
+                '<dt>Labo.</dt><dd>X</dd><span>PRODUIT A T/100ml</span><span>Commercialisé</span>'
+                '<dt>Code EAN</dt><dd>3401000000002</dd>')
+        self.assertEqual([(p['libelle'], p['statut'], p['ean']) for p in vidal.presentations(page)],
+                         [('PRODUIT A T/100ml', 'Commercialisé', '3401000000002')])
+
+    def test_page_sans_presentation(self):
+        self.assertEqual(vidal.presentations('<p>Commercialisé Code EAN 3282770110944</p>'), [])
+
+    def test_statut_par_code_seul(self):
+        releves = {'u': vidal.presentations(PAGE_VIDAL)}
+        fiches = [{'id': 'arretee', 'ean': '3282770110944'},
+                  {'id': 'vendue', 'ean': '03282770152791'},
+                  {'id': 'meme_nom_autre_code', 'ean': '3282770999999'}]
+        statuts = vidal.etablit(fiches, releves)
+        self.assertEqual(statuts['arretee']['statut'], 'arrêté')
+        self.assertEqual(statuts['vendue']['statut'], 'commercialisé')
+        self.assertNotIn('meme_nom_autre_code', statuts)
+        self.assertEqual(statuts['arretee']['preuves'][0]['page'], 'u')
+
+    def test_un_code_vendu_ailleurs_l_emporte(self):
+        releves = {'a': [{'libelle': 'X T/50ml', 'statut': 'Supprimé', 'ean': '3401000000001'}],
+                   'b': [{'libelle': 'X T/50ml', 'statut': 'Commercialisé', 'ean': '3401000000001'}]}
+        statuts = vidal.etablit([{'id': 'f', 'ean': '3401000000001'}], releves)
+        self.assertEqual(statuts['f']['statut'], 'commercialisé')
+
+    def test_pages_de_marque(self):
+        urls = ['https://www.vidal.fr/parapharmacie/la-roche-posay-toleriane-creme-123.html',
+                'https://www.vidal.fr/parapharmacie/roche-posay-effaclar-gel-456.html',
+                'https://www.vidal.fr/parapharmacie/avene-cicalfate-creme-789.html',
+                'https://www.vidal.fr/parapharmacie/classification.html']
+        self.assertEqual(vidal.pages_de_marque(urls, 'LA ROCHE POSAY'), urls[:2])
+        self.assertEqual(vidal.pages_de_marque(urls, 'Avène'), [urls[2]])
+        self.assertEqual(vidal.pages_de_marque(urls, '-'), [])
+
+    def test_ordre_de_lecture(self):
+        pages = {'A': ['a1', 'a2'], 'B': ['b%d' % i for i in range(10)], 'C': ['c1']}
+        nb = {'A': 4, 'B': 5, 'C': 1}
+        self.assertEqual(vidal.ordre_de_lecture(nb, pages, 3), ['a1', 'a2', 'c1'])
 
 
 if __name__ == '__main__':

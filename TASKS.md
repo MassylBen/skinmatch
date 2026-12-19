@@ -165,17 +165,18 @@
 [CATALOGUE]  [DONE]  [collecte.py]           Collecteur sites de marque : robots.txt, délai, cache, extraction INCI, rapprochement par marque + dénomination
 [CATALOGUE]  [DONE]  [demandes.py]           Dossiers de demande aux marques (classeur réintégrable + courriel), par poids de marque
 [CATALOGUE]  [DONE]  [bot.py]                Orchestrateur : arbitrer, completer, collecter, demander, verifier, tester
-[CATALOGUE]  [DONE]  [tests/test_moteur.py]  111 tests de non-régression bâtis sur les pièges réels du lot de décembre 2026 et des sites de marque
+[CATALOGUE]  [DONE]  [tests/test_moteur.py]  120 tests de non-régression bâtis sur les pièges réels du lot de décembre 2026 et des sites de marque
 [CATALOGUE]  [DONE]  [collecte.py]           Collecteur éprouvé sur nuxe.com, caudalie.com, clarins.fr, uriage.com : 67 attributions sur 551 fiches, chacune relue à la main : 36 validées et reportées (classeur v4), 31 à vérifier
 [CATALOGUE]  [DONE]  [bot.py]                Commande explorer : sitemap → pages produit → liste INCI → fiche, classeur de relecture avec colonne « Points à vérifier »
 [CATALOGUE]  [DONE]  [collecte.py]           Pièges réels corrigés : liste coupée en fin de ligne, points comme séparateurs, codes de formule, jour/nuit, type de peau, teinte
 [CATALOGUE]  [DONE]  [inci.py]               « 1,2-HEXANEDIOL » n'est plus compté pour deux ingrédients ; les 129 arbitrages restent identiques
-[CATALOGUE]  [TODO]  [collecte.py]           Sites rendus en JavaScript (uriage.com) : nécessiteraient un navigateur sans interface
+[CATALOGUE]  [BLOCKED] [collecte.py]          uriage.com : composition servie par api.uriage.com (hôte non autorisé) ; fr.loccitane.com : défi anti-robot DataDome → marques en demande
 [CATALOGUE]  [DONE]  [bot.py]                completer : --candidats/--valides (seuls les ID relus), --reprendre (codes-barres et valeurs d'une version antérieure), garde-fou ligne vide
 [CATALOGUE]  [DONE]  [collecte.py]           JSON-LD schema.org, nom de gamme dans l'URL, SPF50+, zone visage par défaut, NT = nuit, signalement « nouvelle formule »
 [CATALOGUE]  [DONE]  [photos.py]             Commandes photos / photos-relues : OCR Tesseract + code-barres, relecture humaine obligatoire (testé sur photos fabriquées seulement)
 [CATALOGUE]  [DONE]  [demandes.py]           Colonne « Toujours commercialisé en France ? » + question dans le courriel ; 50 dossiers prêts (3 768 réf., 38 %)
-[CATALOGUE]  [DONE]  [hors dépôt]            Tri vendus / arrêtés : 1 530 commercialisés (VIDAL), 8 457 statut inconnu — accès vidal.fr nécessaire pour aller plus loin
+[CATALOGUE]  [DONE]  [hors dépôt]            Tri vendus / arrêtés : 1 530 commercialisés (VIDAL), 8 457 statut inconnu au départ
+[CATALOGUE]  [DONE]  [vidal.py]              Commande statuts-vidal : statut commercial par le code EAN exact sur vidal.fr (Code EAN et Code 13), jamais par le nom
 [CATALOGUE]  [TODO]  [humain]                Séance photo en parapharmacie (priorité 1 : 1 530 réf. vendues, 309 marques) puis bot.py photos
 [CATALOGUE]  [TODO]  [humain]                Relire les 31 attributions « à vérifier » (Caudalie 16, Clarins 15)
 [CATALOGUE]  [TODO]  [humain]                Envoyer les 50 premiers dossiers de demande (~38 % du reste à obtenir) : levier principal, le robot n'en couvrira que 300 à 900

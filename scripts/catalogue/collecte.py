@@ -93,6 +93,7 @@ class Collecteur:
         self._dernier_appel = {}
         self._robots = {}
         self._hotes_fermes = set()
+        self.taille_max = TAILLE_MAX
 
     # -- cache ---------------------------------------------------------------
 
@@ -150,11 +151,14 @@ class Collecteur:
             'Accept-Language': 'fr-FR,fr;q=0.9',
         })
         with urllib.request.urlopen(requete, timeout=DELAI_LECTURE) as reponse:
-            brut = reponse.read(TAILLE_MAX)
+            brut = reponse.read(self.taille_max)
             if brut[:2] == b'\x1f\x8b':
                 brut = gzip.decompress(brut)
             jeu = reponse.headers.get_content_charset() or 'utf-8'
             return reponse.status, brut.decode(jeu, errors='replace')
+
+    def hote_ferme(self, hote):
+        return hote in self._hotes_fermes
 
     def sitemaps(self, site):
         """Sitemaps déclarés par le site (robots.txt), sinon l'emplacement usuel."""

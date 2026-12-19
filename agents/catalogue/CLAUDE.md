@@ -184,7 +184,10 @@ ORDRE_MINIMUM          = 0.85
 | **Teinte de maquillage** | 4 teintes de « BB SKIN DETOX » (00, 01L, 02M, 03D) → une seule liste | produit de teint + code de teinte : la page doit nommer la teinte |
 | **Relance de gamme** : la page montre la nouvelle formule | « Multi-Active **à la Niacinamide** », « Bright Plus **[Advanced]** », « Masque-crème **à la Centella** » | pas de refus automatique ; colonne « Points à vérifier » du classeur de relecture |
 | **Coquilles sur le site de la marque lui-même** | caudalie.com : « AQUAMATER/EAU », « GLYCERYI STEARATE », « POLYGLYCERIL-4 » | signalées dans « Points à vérifier » : corriger d'après l'emballage, ne jamais recopier |
-| **Site rendu en JavaScript** | uriage.com : 21 Ko de HTML, aucun ingrédient, 0 page sur 114 | hors de portée d'un robot sans navigateur : marque en demande |
+| **Site rendu en JavaScript** | uriage.com : 21 Ko de HTML, aucun ingrédient, 0 page sur 114 ; dans Chromium, la page appelle `api.uriage.com` (non autorisé) | marque en demande, ou autoriser `api.uriage.com` et lire l'API |
+| **Site protégé contre les robots** | fr.loccitane.com : chaque fiche renvoie vers un défi DataDome (`/on/demandware.store/…`, interdit par robots.txt) ; eur-lex.europa.eu : réponse 202 vide (défi) | **on s'arrête, on ne contourne pas** (pas de faux navigateur) : marque en demande |
+| **VIDAL : deux codes par présentation** | « Code 13 » (ACL, 3401…) et « Code EAN » sur la même présentation | `vidal.presentations` garde tous les codes ; une présentation va de son en-tête au suivant, jamais au-delà |
+| **VIDAL : statut par le nom** | « WATER LIP STAIN 3G » (pharmacie) = « Eau à lèvres T/7ml » (VIDAL) sous le même code | le statut ne s'établit **que** par le code-barres ; le nom sert seulement à choisir les pages à lire |
 | **INCI seulement dans le JSON-LD** | Caudalie Resveratrol-Lift : liste absente du HTML visible, présente dans `<script type="application/ld+json">` | `blocs_json_ld` lit schema.org avant le texte |
 | **Nom de gamme seulement dans l'adresse** | le titre de page omet la gamme, l'URL la contient | les mots du segment produit de l'URL comptent pour la couverture du libellé |
 | **« SPF50+ » pris pour un coffret** | le « + » d'un indice solaire déclenchait la règle « plusieurs produits » | `PLUSIEURS_PRODUITS` ignore un « + » précédé d'un chiffre |
@@ -205,16 +208,17 @@ ORDRE_MINIMUM          = 0.85
 | `verification.py` | les règles R0–R4, les garde-fous, la transposabilité entre formats |
 | `collecte.py` | récupération des pages (robots.txt, délai, cache), extraction de la liste INCI, rapprochement page ↔ fiche |
 | `demandes.py` | dossiers de demande aux marques (classeur + courriel, avec « toujours commercialisé ? ») |
+| `vidal.py` | statut commercial par le code EAN sur vidal.fr : lecture des présentations, choix des pages par marque, statut « commercialisé » / « arrêté » |
 | `photos.py` | lecture des photos d'emballage : OCR Tesseract (eng+fra), code-barres zbarimg, liste INCI, suggestions de coquilles (jamais de correction automatique) |
 | `bot.py` | orchestrateur en ligne de commande |
-| `tests/test_moteur.py` | 111 tests de non-régression, bâtis sur les pièges ci-dessus |
+| `tests/test_moteur.py` | 120 tests de non-régression, bâtis sur les pièges ci-dessus |
 
 ## Workflow obligatoire
 
 1. Lire le fichier cible EN ENTIER.
 2. Vérifier `TASKS.md` : personne d'autre ne travaille dessus.
 3. Modifier uniquement `scripts/catalogue/`.
-4. `python3 scripts/catalogue/bot.py tester` → **111/111**.
+4. `python3 scripts/catalogue/bot.py tester` → **120/120**.
 5. Si un seuil ou une heuristique d'appariement a bougé : **relancer la
    comparaison au lot des 333 arbitrages** et justifier chaque écart, ligne par
    ligne. Un écart non expliqué est une régression.
@@ -232,12 +236,15 @@ ORDRE_MINIMUM          = 0.85
    (`R3`).
 3. Tout le reste part en demande : `bot.py demander`, marques les plus lourdes
    d'abord.
-4. Photos d'emballage : `bot.py photos DOSSIER --demandes …` → `photos_a_relire.xlsx` ;
+4. Statut commercial : `bot.py statuts-vidal --demandes …` → `statuts_vidal.jsonl`.
+   « arrêté » seulement si toutes les présentations au même code sont supprimées ;
+   une fiche arrêtée part dans l'onglet « Plus commercialisés » de Momo, après relecture.
+5. Photos d'emballage : `bot.py photos DOSSIER --demandes …` → `photos_a_relire.xlsx` ;
    la relecture humaine corrige et met « oui » ; `bot.py photos-relues` ne garde
    que les lignes identifiées, recevables, sans coquille et validées.
-5. Report : `bot.py completer … --candidats X.jsonl --valides ids.txt` (seuls les
+6. Report : `bot.py completer … --candidats X.jsonl --valides ids.txt` (seuls les
    ID relus passent ; `--reprendre` remet les valeurs d'une version antérieure).
-6. Avant renvoi à Momo : `bot.py verifier source.xlsx rempli.xlsx` →
+7. Avant renvoi à Momo : `bot.py verifier source.xlsx rempli.xlsx` →
    « conforme ». Sinon, ne rien envoyer.
 
 ## Interdictions
