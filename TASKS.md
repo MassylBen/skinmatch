@@ -177,6 +177,9 @@
 [CATALOGUE]  [DONE]  [demandes.py]           Colonne « Toujours commercialisé en France ? » + question dans le courriel ; 50 dossiers prêts (3 768 réf., 38 %)
 [CATALOGUE]  [DONE]  [hors dépôt]            Tri vendus / arrêtés : 1 530 commercialisés (VIDAL), 8 457 statut inconnu au départ
 [CATALOGUE]  [DONE]  [vidal.py]              Commande statuts-vidal : statut commercial par le code EAN exact sur vidal.fr (Code EAN et Code 13), jamais par le nom
+[CATALOGUE]  [DONE]  [hors dépôt]            Lecture VIDAL du 19/12 : 947 pages, 128 statuts établis (68 vendus, 60 arrêtés), 0 contradiction avec les 66 « commercialisé » déjà connus
+[CATALOGUE]  [BLOCKED] [vidal.py]            VIDAL a répondu 503 après 947 pages : robot arrêté ; reprendre plus tard (~1 950 pages restantes, 8 329 fiches au statut inconnu)
+[CATALOGUE]  [TODO]  [humain]                Momo : passer les 60 fiches arrêtées (code EAN exact sur VIDAL) dans « Plus commercialisés »
 [CATALOGUE]  [TODO]  [humain]                Séance photo en parapharmacie (priorité 1 : 1 530 réf. vendues, 309 marques) puis bot.py photos
 [CATALOGUE]  [TODO]  [humain]                Relire les 31 attributions « à vérifier » (Caudalie 16, Clarins 15)
 [CATALOGUE]  [TODO]  [humain]                Envoyer les 50 premiers dossiers de demande (~38 % du reste à obtenir) : levier principal, le robot n'en couvrira que 300 à 900
